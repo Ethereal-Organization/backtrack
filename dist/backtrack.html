@@ -1,0 +1,2766 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>backtrack — see every step your regex takes</title>
+    <meta
+      name="description"
+      content="A regex backtracking profiler: step through the engine, see which positions it re-visits, and find out whether your pattern can be made to hang."
+    />
+    <style>
+:root {
+  --bg: #090b0e;
+  --panel: #101418;
+  --panel-2: #151a20;
+  --line: #232b34;
+  --line-soft: #1b222a;
+  --text: #e7eef5;
+  --muted: #8b98a6;
+  --accent: #cdf95a;
+  --accent-dim: #9dc93f;
+  --cyan: #67d3ff;
+  --ok: #5ee6a0;
+  --warn: #ffc857;
+  --bad: #ff6b5e;
+  --mono: ui-monospace, "SF Mono", SFMono-Regular, Menlo, Consolas, "Liberation Mono", monospace;
+  --sans: ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+}
+
+* {
+  box-sizing: border-box;
+}
+
+html {
+  color-scheme: dark;
+}
+
+body {
+  margin: 0;
+  background:
+    radial-gradient(1100px 520px at 50% -12%, rgba(205, 249, 90, 0.07), transparent 62%),
+    radial-gradient(900px 500px at 100% 0%, rgba(103, 211, 255, 0.05), transparent 60%),
+    var(--bg);
+  color: var(--text);
+  font-family: var(--sans);
+  font-size: 15px;
+  line-height: 1.55;
+  -webkit-font-smoothing: antialiased;
+}
+
+.page {
+  max-width: 1080px;
+  margin: 0 auto;
+  padding: 44px 22px 72px;
+}
+
+/* ---------- header ---------- */
+
+.top {
+  margin-bottom: 30px;
+}
+
+.brand {
+  font-family: var(--mono);
+  font-size: 30px;
+  font-weight: 700;
+  letter-spacing: -0.03em;
+}
+
+.brand-dot {
+  color: var(--accent);
+}
+
+.tagline {
+  margin: 6px 0 4px;
+  font-size: 17px;
+  color: #c3ced9;
+}
+
+.top-meta {
+  margin: 0;
+  font-family: var(--mono);
+  font-size: 12px;
+  color: var(--muted);
+}
+
+/* ---------- composer ---------- */
+
+.composer {
+  display: grid;
+  gap: 12px;
+  padding: 16px;
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  background: linear-gradient(180deg, var(--panel-2), var(--panel));
+  box-shadow: 0 18px 42px -28px rgba(0, 0, 0, 0.9);
+}
+
+.pattern-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 12px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: #0b0f13;
+}
+
+.pattern-row:focus-within {
+  border-color: rgba(205, 249, 90, 0.55);
+  box-shadow: 0 0 0 3px rgba(205, 249, 90, 0.09);
+}
+
+.slash {
+  color: var(--accent);
+  font-family: var(--mono);
+  font-size: 19px;
+  opacity: 0.8;
+}
+
+.pattern-input {
+  flex: 1;
+  min-width: 0;
+  border: 0;
+  outline: 0;
+  background: transparent;
+  color: var(--text);
+  font-family: var(--mono);
+  font-size: 18px;
+  padding: 8px 0;
+}
+
+.flags-input {
+  width: 62px;
+  border: 0;
+  border-left: 1px solid var(--line-soft);
+  outline: 0;
+  background: transparent;
+  color: var(--cyan);
+  font-family: var(--mono);
+  font-size: 16px;
+  padding: 8px 0 8px 10px;
+}
+
+.text-row {
+  display: grid;
+  gap: 6px;
+}
+
+.text-label {
+  font-family: var(--mono);
+  font-size: 10px;
+  letter-spacing: 0.16em;
+  color: var(--muted);
+}
+
+#input {
+  width: 100%;
+  resize: vertical;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: #0b0f13;
+  color: var(--text);
+  font-family: var(--mono);
+  font-size: 14px;
+  padding: 11px 12px;
+  outline: 0;
+  min-height: 62px;
+}
+
+#input:focus {
+  border-color: rgba(205, 249, 90, 0.4);
+  box-shadow: 0 0 0 3px rgba(205, 249, 90, 0.07);
+}
+
+.presets {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 7px;
+}
+
+.preset {
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  background: #0d1216;
+  color: #aeb9c5;
+  font-family: var(--mono);
+  font-size: 11.5px;
+  padding: 5px 11px;
+  cursor: pointer;
+  transition: border-color 120ms ease, color 120ms ease, background 120ms ease;
+}
+
+.preset:hover {
+  border-color: rgba(205, 249, 90, 0.45);
+  color: var(--accent);
+  background: #12181d;
+}
+
+/* ---------- verdict ---------- */
+
+.verdict {
+  margin-top: 16px;
+  padding: 16px 18px;
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  background: var(--panel);
+  display: grid;
+  gap: 12px;
+}
+
+.verdict.is-match {
+  border-color: rgba(94, 230, 160, 0.35);
+  background: linear-gradient(180deg, rgba(94, 230, 160, 0.08), var(--panel));
+}
+
+.verdict.is-miss {
+  border-color: rgba(255, 107, 94, 0.28);
+  background: linear-gradient(180deg, rgba(255, 107, 94, 0.06), var(--panel));
+}
+
+.verdict.is-error {
+  border-color: rgba(255, 107, 94, 0.45);
+}
+
+.verdict-main {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+.pill {
+  font-family: var(--mono);
+  font-size: 11px;
+  letter-spacing: 0.14em;
+  padding: 4px 9px;
+  border-radius: 6px;
+  border: 1px solid currentColor;
+}
+
+.verdict.is-match .pill {
+  color: var(--ok);
+}
+
+.verdict.is-miss .pill {
+  color: var(--bad);
+}
+
+.verdict-text {
+  font-family: var(--mono);
+  font-size: 14px;
+  color: var(--accent);
+  background: #0b0f13;
+  border: 1px solid var(--line-soft);
+  border-radius: 6px;
+  padding: 3px 7px;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.verdict-metrics {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 26px;
+}
+
+.metric {
+  display: grid;
+  gap: 1px;
+}
+
+.metric-value {
+  font-family: var(--mono);
+  font-size: 16px;
+  color: #dce6f0;
+}
+
+.metric-label {
+  font-size: 10.5px;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+
+.verdict-error {
+  font-family: var(--mono);
+  font-size: 13px;
+  color: var(--bad);
+  white-space: pre-wrap;
+}
+
+/* ---------- panels ---------- */
+
+.panel {
+  margin-top: 16px;
+  padding: 18px;
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  background: var(--panel);
+}
+
+.panel-head {
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+  flex-wrap: wrap;
+  margin-bottom: 14px;
+}
+
+.panel-head h2 {
+  margin: 0;
+  font-size: 13px;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  color: #cdd8e3;
+  font-weight: 600;
+}
+
+.hint,
+.muted {
+  font-size: 12px;
+  color: var(--muted);
+}
+
+h3 {
+  margin: 0 0 8px;
+  font-family: var(--mono);
+  font-size: 10.5px;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  color: var(--muted);
+  font-weight: 500;
+}
+
+/* ---------- heat map ---------- */
+
+.heat {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 1px;
+  padding: 8px;
+  border: 1px solid var(--line-soft);
+  border-radius: 10px;
+  background: #0a0d11;
+  min-height: 56px;
+  align-items: center;
+}
+
+.heat-cell {
+  --h: 200;
+  --s: 8%;
+  --l: 14%;
+  display: inline-block;
+  padding: 6px 0;
+  min-width: 0.66em;
+  text-align: center;
+  border-radius: 3px;
+  font-family: var(--mono);
+  font-size: 13px;
+  line-height: 1;
+  background: hsl(var(--h) var(--s) var(--l));
+  color: #f2f7fb;
+  transition: transform 90ms ease;
+}
+
+.heat-cell:hover {
+  transform: translateY(-2px) scale(1.08);
+  outline: 1px solid rgba(255, 255, 255, 0.35);
+}
+
+.heat-empty {
+  color: var(--muted);
+  font-family: var(--mono);
+  font-size: 12px;
+  padding: 8px;
+}
+
+.legend {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  margin-top: 10px;
+  font-family: var(--mono);
+  font-size: 10.5px;
+  color: var(--muted);
+  flex-wrap: wrap;
+}
+
+.legend-swatch {
+  width: 20px;
+  height: 9px;
+  border-radius: 2px;
+  background: hsl(var(--h) var(--s) var(--l));
+}
+
+.legend-label {
+  margin-right: 6px;
+  margin-left: 4px;
+}
+
+/* ---------- stepper ---------- */
+
+.controls {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  flex-wrap: wrap;
+}
+
+.ctl {
+  border: 1px solid var(--line);
+  background: #0d1216;
+  color: #c6d2dd;
+  font-family: var(--mono);
+  font-size: 12px;
+  padding: 6px 10px;
+  border-radius: 7px;
+  cursor: pointer;
+}
+
+.ctl:hover {
+  border-color: rgba(205, 249, 90, 0.4);
+  color: var(--accent);
+}
+
+.ctl-play {
+  min-width: 78px;
+}
+
+.scrub {
+  flex: 1;
+  min-width: 160px;
+  accent-color: var(--accent);
+}
+
+.step-count {
+  font-family: var(--mono);
+  font-size: 11.5px;
+  color: var(--muted);
+  min-width: 110px;
+  text-align: right;
+}
+
+.step-readout {
+  margin: 12px 0;
+  padding: 11px 13px;
+  border: 1px solid var(--line-soft);
+  border-left: 3px solid var(--accent);
+  border-radius: 8px;
+  background: #0b0f13;
+  font-family: var(--mono);
+  font-size: 13px;
+  min-height: 44px;
+  color: #d8e3ee;
+  word-break: break-word;
+}
+
+.op {
+  display: inline-block;
+  font-size: 10px;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  padding: 2px 6px;
+  margin-right: 8px;
+  border-radius: 4px;
+  background: #1b232c;
+  color: #b9c6d3;
+}
+
+.op-consume {
+  background: rgba(94, 230, 160, 0.14);
+  color: var(--ok);
+}
+
+.op-fail {
+  background: rgba(255, 107, 94, 0.16);
+  color: var(--bad);
+}
+
+.op-split,
+.op-jmp,
+.op-backtrack {
+  background: rgba(103, 211, 255, 0.13);
+  color: var(--cyan);
+}
+
+.op-match {
+  background: rgba(205, 249, 90, 0.16);
+  color: var(--accent);
+}
+
+.op-save {
+  background: rgba(255, 200, 87, 0.14);
+  color: var(--warn);
+}
+
+.stepper-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1.1fr) minmax(0, 1fr);
+  gap: 14px;
+}
+
+@media (max-width: 760px) {
+  .stepper-grid {
+    grid-template-columns: 1fr;
+  }
+}
+
+.program-wrap,
+.state-wrap {
+  min-width: 0;
+}
+
+.program {
+  list-style: none;
+  margin: 0;
+  padding: 6px;
+  max-height: 300px;
+  overflow: auto;
+  border: 1px solid var(--line-soft);
+  border-radius: 10px;
+  background: #0a0d11;
+  font-family: var(--mono);
+  font-size: 12px;
+}
+
+.program li {
+  display: flex;
+  gap: 10px;
+  padding: 3px 7px;
+  border-radius: 5px;
+  color: #93a2b1;
+  white-space: pre;
+}
+
+.program li.active {
+  background: rgba(205, 249, 90, 0.14);
+  color: var(--accent);
+  box-shadow: inset 2px 0 0 var(--accent);
+}
+
+.pc {
+  color: #56626f;
+  min-width: 2.4em;
+  text-align: right;
+}
+
+.program li.active .pc {
+  color: var(--accent-dim);
+}
+
+.state {
+  border: 1px solid var(--line-soft);
+  border-radius: 10px;
+  background: #0a0d11;
+  padding: 10px;
+  font-family: var(--mono);
+  font-size: 12.5px;
+  color: #9fadbb;
+  min-height: 120px;
+  max-height: 300px;
+  overflow: auto;
+  white-space: pre-wrap;
+  word-break: break-all;
+}
+
+.caret {
+  display: inline-block;
+  width: 0.55em;
+  margin: 0 -0.2em;
+  background: var(--accent);
+  color: transparent;
+  animation: blink 1s steps(2, start) infinite;
+}
+
+@keyframes blink {
+  to {
+    opacity: 0;
+  }
+}
+
+/* ---------- captures ---------- */
+
+.captures {
+  display: grid;
+  gap: 6px;
+  font-family: var(--mono);
+  font-size: 12.5px;
+}
+
+.capture-row {
+  display: grid;
+  grid-template-columns: 120px minmax(0, 1fr) 110px;
+  gap: 10px;
+  align-items: center;
+  padding: 7px 10px;
+  border: 1px solid var(--line-soft);
+  border-radius: 8px;
+  background: #0b0f13;
+}
+
+.capture-name {
+  color: var(--cyan);
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.capture-value {
+  color: #dbe5ef;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.capture-value.empty {
+  color: #5f6b77;
+}
+
+.capture-span {
+  color: var(--muted);
+  text-align: right;
+}
+
+/* ---------- explain ---------- */
+
+.explain {
+  display: grid;
+  gap: 2px;
+  font-family: var(--mono);
+  font-size: 12.5px;
+}
+
+.explain-row {
+  padding: 2px 0;
+  color: #b9c6d3;
+}
+
+.explain-row.tone-branch {
+  color: #e2ecf5;
+}
+
+.explain-row.tone-repeat {
+  color: var(--warn);
+}
+
+.explain-row.tone-alt {
+  color: var(--cyan);
+}
+
+.explain-shadow {
+  color: #46525e;
+  margin-right: 8px;
+}
+
+/* ---------- complexity ---------- */
+
+.complexity {
+  display: grid;
+  gap: 14px;
+}
+
+.complexity-head {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  flex-wrap: wrap;
+  font-size: 13px;
+}
+
+.pill-linear {
+  color: var(--ok);
+}
+
+.pill-watch {
+  color: var(--warn);
+}
+
+.pill-risky {
+  color: var(--warn);
+}
+
+.pill-catastrophic {
+  color: var(--bad);
+}
+
+.bars {
+  display: grid;
+  gap: 6px;
+}
+
+.bar-row {
+  display: grid;
+  grid-template-columns: 82px minmax(0, 1fr) 120px;
+  gap: 10px;
+  align-items: center;
+  font-family: var(--mono);
+  font-size: 11.5px;
+}
+
+.bar-label {
+  color: var(--muted);
+}
+
+.bar-track {
+  height: 9px;
+  border-radius: 4px;
+  background: #0b0f13;
+  border: 1px solid var(--line-soft);
+  overflow: hidden;
+}
+
+.bar {
+  display: block;
+  height: 100%;
+  background: linear-gradient(90deg, var(--accent-dim), var(--bad));
+}
+
+.bar-value {
+  text-align: right;
+  color: #c9d5e0;
+}
+
+.hints {
+  margin: 0;
+  padding-left: 18px;
+  color: var(--warn);
+  font-family: var(--mono);
+  font-size: 12px;
+  display: grid;
+  gap: 4px;
+}
+
+.complexity-note {
+  font-family: var(--mono);
+  font-size: 12px;
+  color: var(--muted);
+}
+
+/* ---------- footer ---------- */
+
+.foot {
+  margin-top: 34px;
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+  font-family: var(--mono);
+  font-size: 11px;
+  color: #5f6b77;
+}
+</style>
+  </head>
+  <body>
+    <div class="page">
+      <header class="top">
+        <div class="brand">
+          <span class="brand-mark">backtrack</span><span class="brand-dot">.</span>
+        </div>
+        <p class="tagline">See every step your regex takes.</p>
+        <p class="top-meta">
+          zero dependencies · runs offline · own engine, not the browser's
+        </p>
+      </header>
+
+      <main>
+        <section class="composer" aria-label="Pattern and test string">
+          <label class="pattern-row" for="pattern">
+            <span class="slash">/</span>
+            <input
+              id="pattern"
+              class="pattern-input"
+              spellcheck="false"
+              autocomplete="off"
+              autocapitalize="off"
+              value="(a+)+$"
+              aria-label="Regular expression"
+            />
+            <span class="slash">/</span>
+            <input
+              id="flags"
+              class="flags-input"
+              spellcheck="false"
+              autocomplete="off"
+              value=""
+              maxlength="5"
+              aria-label="Flags"
+            />
+          </label>
+
+          <label class="text-row" for="input">
+            <span class="text-label">TEST STRING</span>
+            <textarea id="input" rows="3" spellcheck="false" aria-label="Test string">aaaaaaaaaaaaaaaaaaaaaaaaaa!</textarea>
+          </label>
+
+          <div class="presets" id="presets" aria-label="Examples"></div>
+        </section>
+
+        <section class="verdict" id="verdict" aria-live="polite"></section>
+
+        <section class="panel">
+          <div class="panel-head">
+            <h2>Backtracking heat map</h2>
+            <span class="hint">how many times each position was visited</span>
+          </div>
+          <div class="heat" id="heat"></div>
+          <div class="legend">
+            <span class="legend-label">cold</span>
+            <span class="legend-swatch" style="--h: 200; --s: 8%; --l: 14%"></span>
+            <span class="legend-swatch" style="--h: 150; --s: 30%; --l: 24%"></span>
+            <span class="legend-swatch" style="--h: 80; --s: 55%; --l: 32%"></span>
+            <span class="legend-swatch" style="--h: 40; --s: 75%; --l: 44%"></span>
+            <span class="legend-swatch" style="--h: 8; --s: 86%; --l: 54%"></span>
+            <span class="legend-label">hot — the engine keeps coming back here</span>
+          </div>
+        </section>
+
+        <section class="panel">
+          <div class="panel-head">
+            <h2>Step debugger</h2>
+            <span class="hint">every instruction, every position</span>
+          </div>
+
+          <div class="controls">
+            <button id="reset" class="ctl" title="Reset to step 1">⏮</button>
+            <button id="prev" class="ctl" title="Previous step">◀</button>
+            <button id="play" class="ctl ctl-play" title="Play / pause">▶ play</button>
+            <button id="next" class="ctl" title="Next step">▶</button>
+            <input id="scrub" class="scrub" type="range" min="0" max="0" value="0" aria-label="Step" />
+            <span id="stepCount" class="step-count">0 / 0</span>
+          </div>
+
+          <div class="step-readout" id="stepReadout"></div>
+
+          <div class="stepper-grid">
+            <div class="program-wrap">
+              <h3>Compiled program</h3>
+              <ol id="program" class="program"></ol>
+            </div>
+            <div class="state-wrap">
+              <h3>State</h3>
+              <div id="state" class="state"></div>
+            </div>
+          </div>
+        </section>
+
+        <section class="panel">
+          <div class="panel-head">
+            <h2>Captures</h2>
+            <span class="hint">what each group ended up holding</span>
+          </div>
+          <div id="captures" class="captures"></div>
+        </section>
+
+        <section class="panel">
+          <div class="panel-head">
+            <h2>What it's doing</h2>
+            <span class="hint">a reading of the pattern, in order</span>
+          </div>
+          <div id="explain" class="explain"></div>
+        </section>
+
+        <section class="panel">
+          <div class="panel-head">
+            <h2>Complexity</h2>
+            <span class="hint">does this pattern survive a longer input?</span>
+          </div>
+          <div id="complexity" class="complexity"></div>
+        </section>
+      </main>
+
+      <footer class="foot">
+        <span>backtrack · MIT</span>
+        <span class="foot-meta">leftmost-first backtracking VM, instrumented · lookaround not supported yet</span>
+      </footer>
+    </div>
+
+    <script>
+(() => {
+  const __defs = Object.create(null);
+  const __cache = Object.create(null);
+  const __def = (id, factory) => { __defs[id] = factory; };
+  const __require = (id) => {
+    if (__cache[id]) return __cache[id];
+    const exported = (__cache[id] = {});
+    const factory = __defs[id];
+    if (!factory) throw new Error('missing module: ' + id);
+    factory(exported);
+    return exported;
+  };
+  __def("app/main.js", function (__exports) {
+const { search, explain, analyze } = __require("engine/index.js");
+
+const $ = (id) => document.getElementById(id);
+
+const el = {
+  pattern: $('pattern'),
+  flags: $('flags'),
+  input: $('input'),
+  verdict: $('verdict'),
+  heat: $('heat'),
+  presets: $('presets'),
+  reset: $('reset'),
+  prev: $('prev'),
+  play: $('play'),
+  next: $('next'),
+  scrub: $('scrub'),
+  stepCount: $('stepCount'),
+  stepReadout: $('stepReadout'),
+  program: $('program'),
+  state: $('state'),
+  captures: $('captures'),
+  explain: $('explain'),
+  complexity: $('complexity'),
+};
+
+const MAX_TRACE = 20000;
+const MAX_STEPS = 400000;
+const MAX_HEAT_CELLS = 300;
+
+const state = {
+  result: null,
+  trace: [],
+  index: 0,
+  runTimer: null,
+  analysisTimer: null,
+  playTimer: null,
+};
+
+const presets = [
+  {
+    name: 'evil: nested +',
+    pattern: '(a+)+$',
+    flags: '',
+    text: 'a'.repeat(26) + '!',
+  },
+  {
+    name: 'evil: overlapping |',
+    pattern: '(a|aa)+$',
+    flags: '',
+    text: 'a'.repeat(26) + '!',
+  },
+  {
+    name: 'evil: spaces',
+    pattern: '^(\\w+\\s?)*$',
+    flags: '',
+    text: 'word '.repeat(9) + '!',
+  },
+  {
+    name: 'quadratic',
+    pattern: '.*.*=.*',
+    flags: '',
+    text: 'a'.repeat(34),
+  },
+  {
+    name: 'lazy vs greedy',
+    pattern: '<.+?>',
+    flags: '',
+    text: '<b>bold</b> and <i>italic</i>',
+  },
+  {
+    name: 'email',
+    pattern: '^[\\w.+-]+@[\\w-]+\\.[\\w.]+$',
+    flags: '',
+    text: 'dev@example.com',
+  },
+  {
+    name: 'backreference',
+    pattern: '(\\w+) \\1',
+    flags: '',
+    text: 'the cat the cat sat',
+  },
+  {
+    name: 'word boundary',
+    pattern: '\\bcat\\b',
+    flags: '',
+    text: 'concatenate cat catalog',
+  },
+];
+
+function fmt(value) {
+  return value.toLocaleString('en-US');
+}
+
+function duration(ms) {
+  return ms < 1 ? `${Math.max(1, Math.round(ms * 1000))} µs` : `${ms.toFixed(1)} ms`;
+}
+
+function escapeHtml(text) {
+  return String(text)
+    .replaceAll('&', '&amp;')
+    .replaceAll('<', '&lt;')
+    .replaceAll('>', '&gt;')
+    .replaceAll('"', '&quot;');
+}
+
+function metric(value, label) {
+  return `<div class="metric"><span class="metric-value">${escapeHtml(value)}</span><span class="metric-label">${escapeHtml(label)}</span></div>`;
+}
+
+/* ------------------------------------------------------------------ run */
+
+function schedule() {
+  clearTimeout(state.runTimer);
+  state.runTimer = setTimeout(run, 140);
+  clearTimeout(state.analysisTimer);
+  state.analysisTimer = setTimeout(runAnalysis, 320);
+}
+
+function stopPlay() {
+  if (state.playTimer) {
+    clearInterval(state.playTimer);
+    state.playTimer = null;
+    el.play.textContent = '▶ play';
+  }
+}
+
+function run() {
+  stopPlay();
+  const pattern = el.pattern.value;
+  const flags = el.flags.value.trim();
+  const text = el.input.value;
+
+  let result;
+  const started = performance.now();
+  try {
+    result = search(pattern, text, {
+      flags,
+      maxSteps: MAX_STEPS,
+      trace: true,
+      traceLimit: MAX_TRACE,
+      saveSnapshots: true,
+    });
+  } catch (error) {
+    renderError(error, pattern);
+    return;
+  }
+  const elapsed = performance.now() - started;
+
+  state.result = result;
+  state.trace = result.trace ?? [];
+  state.index = 0;
+
+  renderVerdict(result, elapsed);
+  renderHeat(result);
+  renderStepper();
+  renderCaptures(result);
+  renderExplain(result);
+}
+
+function runAnalysis() {
+  const pattern = el.pattern.value;
+  const flags = el.flags.value.trim();
+  try {
+    const report = analyze(pattern, flags, { stepBudget: 60000 });
+    renderComplexity(report);
+  } catch (error) {
+    el.complexity.innerHTML = `<p class="complexity-note">Fix the pattern first — ${escapeHtml(error.message)}</p>`;
+  }
+}
+
+/* -------------------------------------------------------------- render */
+
+function renderError(error, pattern) {
+  state.result = null;
+  state.trace = [];
+  const isSyntax = error && error.name === 'RegexSyntaxError';
+  const index = isSyntax && typeof error.index === 'number' ? error.index : 0;
+  const caret = isSyntax ? `${' '.repeat(Math.min(index, pattern.length))}^` : '';
+  el.verdict.className = 'verdict is-error';
+  el.verdict.innerHTML = `
+    <div class="verdict-main"><span class="pill" style="color: var(--bad)">SYNTAX ERROR</span></div>
+    <div class="verdict-error">${escapeHtml(error.message)}${caret ? `\n${escapeHtml(pattern)}\n${escapeHtml(caret)}` : ''}</div>`;
+  el.heat.innerHTML = '<span class="heat-empty">nothing to profile</span>';
+  el.stepReadout.textContent = 'nothing to step through';
+  el.program.innerHTML = '';
+  el.state.textContent = '';
+  el.captures.innerHTML = '<p class="muted">—</p>';
+  el.explain.innerHTML = '';
+  el.stepCount.textContent = '0 / 0';
+  el.scrub.max = '0';
+}
+
+function renderVerdict(result, elapsed) {
+  el.verdict.className = `verdict ${result.matched ? 'is-match' : 'is-miss'}`;
+  const matchInfo = result.matched
+    ? `<code class="verdict-text">${escapeHtml(JSON.stringify(result.text))}</code><span class="muted">[${result.start}, ${result.end})</span>`
+    : '<span class="muted">no match anywhere in the input</span>';
+
+  el.verdict.innerHTML = `
+    <div class="verdict-main">
+      <span class="pill">${result.matched ? 'MATCH' : 'NO MATCH'}</span>
+      ${matchInfo}
+    </div>
+    <div class="verdict-metrics">
+      ${metric(fmt(result.steps), result.capped ? 'steps (limit hit)' : 'engine steps')}
+      ${metric(duration(elapsed), 'engine + trace')}
+      ${metric(fmt(result.attempts.length), 'start positions tried')}
+      ${metric(fmt(result.length), 'characters of input')}
+    </div>`;
+}
+
+function renderHeat(result) {
+  const visits = result.visits;
+  let max = 0;
+  for (const value of visits) if (value > max) max = value;
+
+  const cells = [];
+  const limit = Math.min(result.input.length, MAX_HEAT_CELLS);
+  for (let i = 0; i < limit; i++) {
+    const ch = result.input[i];
+    const value = visits[i] ?? 0;
+    const t = max > 1 ? Math.log1p(value) / Math.log1p(max) : 0;
+    const hue = Math.round(200 - t * 192);
+    const sat = Math.round(8 + t * 78);
+    const light = Math.round(14 + t * 40);
+    const display = ch === '\n' ? '⏎' : ch === '\t' ? '⇥' : ch === ' ' ? '&nbsp;' : escapeHtml(ch);
+    const title = `position ${i} · ${fmt(value)} visit${value === 1 ? '' : 's'}`;
+    cells.push(
+      `<span class="heat-cell" style="--h:${hue};--s:${sat}%;--l:${light}%" title="${title}">${display}</span>`,
+    );
+  }
+
+  const more =
+    result.input.length > limit
+      ? `<span class="heat-empty">+${fmt(result.input.length - limit)} more characters</span>`
+      : '';
+
+  el.heat.innerHTML = cells.length
+    ? cells.join('') + more
+    : '<span class="heat-empty">type a test string to see the heat</span>';
+}
+
+function describeStep(step) {
+  switch (step.kind) {
+    case 'consume':
+      return `consumed ${JSON.stringify(step.ch)} at ${step.sp} → now at ${step.sp + 1}`;
+    case 'fail':
+      return step.ch === undefined
+        ? `needed a character at ${step.sp}, but the input ended — dead end`
+        : `could not consume at ${step.sp} (the input has ${JSON.stringify(step.ch)}) — backtracking`;
+    case 'assert-ok':
+      return `zero-width check passed at ${step.sp}`;
+    case 'backref':
+      return `backreference matched ${JSON.stringify(step.text)}`;
+    case 'save':
+      return `saved position ${step.pos} into capture slot ${step.slot}`;
+    case 'split':
+      return `choice point at ${step.sp}: try instruction ${step.target} first, keep the alternative on the stack`;
+    case 'jmp':
+      return `jump to instruction ${step.target}`;
+    case 'mark':
+      return `marked position ${step.sp} as the start of this loop iteration`;
+    case 'progress':
+      return step.stalled
+        ? 'this iteration consumed nothing — leaving the loop instead of spinning'
+        : 'this iteration consumed input — looping again';
+    case 'backtrack':
+      return `out of options here — restored the last choice point (instruction ${step.ip}, position ${step.sp})`;
+    case 'match':
+      return `accepting state reached at ${step.sp}`;
+    default:
+      return step.kind;
+  }
+}
+
+function renderStepper() {
+  const trace = state.trace;
+  if (!trace.length) {
+    el.scrub.max = '0';
+    el.scrub.value = '0';
+    el.stepCount.textContent = '0 / 0';
+    el.stepReadout.textContent = 'no steps were recorded';
+    el.program.innerHTML = '';
+    el.state.textContent = '';
+    return;
+  }
+
+  const index = Math.max(0, Math.min(state.index, trace.length - 1));
+  state.index = index;
+  el.scrub.max = String(trace.length - 1);
+  el.scrub.value = String(index);
+  el.stepCount.textContent = `${fmt(index + 1)} / ${fmt(trace.length)}${state.result?.traceTruncated ? ' (cut)' : ''}`;
+
+  const step = trace[index];
+  el.stepReadout.innerHTML = `<span class="op op-${step.kind}">${step.kind}</span>${escapeHtml(describeStep(step))}`;
+
+  const program = state.result.program;
+  el.program.innerHTML = program
+    .map(
+      (instr) =>
+        `<li class="${instr.index === step.ip ? 'active' : ''}"><span class="pc">${instr.index}</span><span>${escapeHtml(instr.text)}</span></li>`,
+    )
+    .join('');
+  const active = el.program.querySelector('li.active');
+  if (active) active.scrollIntoView({ block: 'nearest' });
+
+  const text = state.result.input;
+  const pos = Math.max(0, Math.min(step.sp, text.length));
+  const before = text.slice(0, pos);
+  const after = text.slice(pos);
+  const depth = typeof step.depth === 'number' ? step.depth : '—';
+  el.state.innerHTML = `pc ${step.ip}  ·  pos ${pos}/${text.length}  ·  choice stack ${depth}\n\n${escapeHtml(before)}<span class="caret">|</span>${escapeHtml(after)}`;
+}
+
+function renderCaptures(result) {
+  if (!result.groups.length) {
+    el.captures.innerHTML = '<p class="muted">this pattern has no capture groups</p>';
+    return;
+  }
+  el.captures.innerHTML = result.groups
+    .map((group) => {
+      const name = group.name ? `${group.name} (#${group.index})` : `#${group.index}`;
+      const value = group.matched ? JSON.stringify(group.text) : 'unmatched';
+      const span = group.matched ? `[${group.start}, ${group.end})` : '—';
+      return `<div class="capture-row">
+        <span class="capture-name">${escapeHtml(name)}</span>
+        <span class="capture-value ${group.matched ? '' : 'empty'}">${escapeHtml(value)}</span>
+        <span class="capture-span">${escapeHtml(span)}</span>
+      </div>`;
+    })
+    .join('');
+}
+
+function renderExplain(result) {
+  const lines = explain(result.ast);
+  el.explain.innerHTML = lines
+    .map((line) => {
+      const shadow = '· '.repeat(line.depth);
+      return `<div class="explain-row tone-${line.tone}"><span class="explain-shadow">${escapeHtml(shadow)}</span>${escapeHtml(line.text)}</div>`;
+    })
+    .join('');
+}
+
+function renderComplexity(report) {
+  if (!report.points.length) {
+    el.complexity.innerHTML = '<p class="complexity-note">not enough measurable steps to judge this pattern</p>';
+    return;
+  }
+  const max = Math.max(...report.points.map((point) => point.steps), 1);
+  const rows = report.points
+    .map((point) => {
+      const width = Math.max(2, Math.round((point.steps / max) * 100));
+      const value = point.capped ? `${fmt(point.steps)}+` : fmt(point.steps);
+      return `<div class="bar-row">
+        <span class="bar-label">${point.length} chars</span>
+        <span class="bar-track"><span class="bar" style="width:${width}%"></span></span>
+        <span class="bar-value">${value} steps</span>
+      </div>`;
+    })
+    .join('');
+
+  const explosive = report.verdict === 'catastrophic' && report.worst?.capped;
+  const growthLabel = explosive
+    ? 'exponential — it runs out of step budget'
+    : report.exponent
+      ? `growth ≈ n^${report.exponent.toFixed(1)}`
+      : 'growth not measurable';
+
+  const hints = report.hints.length
+    ? `<ul class="hints">${report.hints.map((hint) => `<li>${escapeHtml(hint.text)}</li>`).join('')}</ul>`
+    : '';
+
+  el.complexity.innerHTML = `
+    <div class="complexity-head">
+      <span class="pill pill-${report.verdict}">${report.verdict.toUpperCase()}</span>
+      <span>${escapeHtml(growthLabel)}</span>
+      <span class="muted">${escapeHtml(report.message)}</span>
+    </div>
+    <div class="bars">${rows}</div>
+    ${hints}
+    <p class="complexity-note">Measured by running the pattern on longer inputs built from its own characters (heuristic, not a proof).</p>`;
+}
+
+/* --------------------------------------------------------------- wiring */
+
+presets.forEach((preset) => {
+  const button = document.createElement('button');
+  button.className = 'preset';
+  button.textContent = preset.name;
+  button.title = `/${preset.pattern}/${preset.flags}`;
+  button.addEventListener('click', () => {
+    el.pattern.value = preset.pattern;
+    el.flags.value = preset.flags;
+    el.input.value = preset.text;
+    run();
+    runAnalysis();
+  });
+  el.presets.appendChild(button);
+});
+
+el.pattern.addEventListener('input', schedule);
+el.flags.addEventListener('input', schedule);
+el.input.addEventListener('input', schedule);
+
+el.scrub.addEventListener('input', () => {
+  stopPlay();
+  state.index = Number(el.scrub.value);
+  renderStepper();
+});
+
+el.reset.addEventListener('click', () => {
+  stopPlay();
+  state.index = 0;
+  renderStepper();
+});
+
+el.prev.addEventListener('click', () => {
+  stopPlay();
+  state.index = Math.max(0, state.index - 1);
+  renderStepper();
+});
+
+el.next.addEventListener('click', () => {
+  stopPlay();
+  state.index = Math.min(state.trace.length - 1, state.index + 1);
+  renderStepper();
+});
+
+el.play.addEventListener('click', () => {
+  if (state.playTimer) {
+    stopPlay();
+    return;
+  }
+  if (!state.trace.length) return;
+  el.play.textContent = '⏸ pause';
+  state.playTimer = setInterval(() => {
+    if (state.index >= state.trace.length - 1) {
+      stopPlay();
+      return;
+    }
+    state.index += 1;
+    renderStepper();
+  }, 70);
+});
+
+document.addEventListener('keydown', (event) => {
+  if ((event.metaKey || event.ctrlKey) && event.key === 'Enter') {
+    event.preventDefault();
+    run();
+    runAnalysis();
+  }
+});
+
+run();
+runAnalysis();
+
+
+
+  });
+  __def("engine/index.js", function (__exports) {
+/**
+ * Public API.
+ *
+ *   import { search, analyze, explain } from 'backtrack-regex';
+ *
+ *   const result = search('(a+)+$', 'aaaa!', { trace: true });
+ *   result.matched;   // false
+ *   result.steps;     // how much work the engine did
+ *   result.visits;    // per-position visit counts (the backtracking heat map)
+ *
+ * `search` never touches the native RegExp object — see engine/vm.js.
+ */
+
+const { parse, RegexSyntaxError } = __require("engine/parse.js");
+const { compile, disassemble } = __require("engine/compile.js");
+const { run, search: vmSearch, DEFAULT_MAX_STEPS } = __require("engine/vm.js");
+
+
+const { explain } = __require("engine/explain.js");
+__exports["explain"] = explain;
+const { analyze } = __require("engine/redos.js");
+__exports["analyze"] = analyze;
+
+function prepare(pattern, flags = '') {
+  const parsed = parse(pattern, flags);
+  const prog = compile(parsed.ast, parsed.flags, parsed.groupCount);
+  return { parsed, prog };
+}
+
+function groupsFrom(saves, input, groupCount, groupNames) {
+  const groups = [];
+  for (let index = 1; index <= groupCount; index++) {
+    const from = saves ? saves[2 * index] : -1;
+    const to = saves ? saves[2 * index + 1] : -1;
+    const matched = from >= 0 && to >= 0;
+    groups.push({
+      index,
+      name: groupNames[index] ?? null,
+      matched,
+      start: matched ? from : -1,
+      end: matched ? to : -1,
+      text: matched ? input.slice(from, to) : null,
+    });
+  }
+  return groups;
+}
+
+function search(pattern, input, options = {}) {
+  const flags = options.flags ?? '';
+  const traceLimit = options.traceLimit ?? 20000;
+  const { parsed, prog } = prepare(pattern, flags);
+
+  const result = vmSearch(prog, input, {
+    maxSteps: options.maxSteps ?? DEFAULT_MAX_STEPS,
+    groupCount: parsed.groupCount,
+    trace: Boolean(options.trace),
+    traceLimit,
+    saveSnapshots: options.saveSnapshots ?? false,
+  });
+
+  const groups = result.matched
+    ? groupsFrom(result.saves, input, parsed.groupCount, parsed.groupNames)
+    : groupsFrom(null, input, parsed.groupCount, parsed.groupNames);
+
+  return {
+    pattern,
+    flags,
+    input,
+    length: input.length,
+    matched: result.matched,
+    start: result.start,
+    end: result.end,
+    text: result.matched ? input.slice(result.start, result.end) : null,
+    groups,
+    groupCount: parsed.groupCount,
+    groupNames: parsed.groupNames,
+    steps: result.steps,
+    capped: result.capped,
+    attempts: result.attempts,
+    visits: result.visits,
+    trace: result.trace,
+    traceTruncated: Boolean(result.trace && result.trace.length >= traceLimit),
+    program: disassemble(prog),
+    ast: parsed.ast,
+    parsedFlags: parsed.flags,
+  };
+}
+
+function test(pattern, input, flags = '') {
+  return search(pattern, input, { flags }).matched;
+}
+
+  __exports["prepare"] = prepare;
+  __exports["groupsFrom"] = groupsFrom;
+  __exports["search"] = search;
+  __exports["test"] = test;
+  __exports["parse"] = parse;
+  __exports["compile"] = compile;
+  __exports["run"] = run;
+  __exports["disassemble"] = disassemble;
+  __exports["RegexSyntaxError"] = RegexSyntaxError;
+  __exports["DEFAULT_MAX_STEPS"] = DEFAULT_MAX_STEPS;
+
+  });
+  __def("engine/explain.js", function (__exports) {
+/**
+ * Turn the AST into plain English, one line per node, for the "what it's doing"
+ * panel and the CLI.
+ *
+ * This is a *reading* of the pattern, not a proof: it describes structure, not
+ * which strings the pattern accepts.
+ */
+
+function amount(min, max) {
+  if (max === Infinity) {
+    if (min === 0) return 'zero or more';
+    if (min === 1) return 'one or more';
+    return `${min} or more`;
+  }
+  if (min === max) return min === 1 ? 'exactly once' : `exactly ${min}`;
+  if (min === 0 && max === 1) return 'optional';
+  return `${min} to ${max}`;
+}
+
+function describeChar(ch) {
+  const named = { '\n': '\\n', '\r': '\\r', '\t': '\\t', '\f': '\\f', '\v': '\\v', '\0': '\\0', '\b': '\\b' };
+  if (named[ch]) return named[ch];
+  if (ch === ' ') return 'space';
+  return JSON.stringify(ch);
+}
+
+function describeNode(node) {
+  switch (node.type) {
+    case 'char':
+      return `the literal ${describeChar(node.ch)}`;
+    case 'any':
+      return 'any character';
+    case 'class': {
+      const raw = node.raw ?? '';
+      return node.negated ? `one character that is not in ${raw}` : `one character from ${raw}`;
+    }
+    case 'assert':
+      switch (node.kind) {
+        case 'bol':
+          return 'the start of the input';
+        case 'eol':
+          return 'the end of the input';
+        case 'wordb':
+          return 'a word boundary';
+        case 'nwordb':
+          return 'a position that is not a word boundary';
+        default:
+          return node.kind;
+      }
+    case 'backref':
+      return `the same text that group ${node.index} captured`;
+    case 'repeat':
+      return `repeat ${amount(node.min, node.max)} (${node.greedy ? 'greedy' : 'lazy'})`;
+    case 'group':
+      if (node.name) return `named group "${node.name}" (#${node.index})`;
+      if (node.index === null) return 'non-capturing group';
+      return `capturing group #${node.index}`;
+    case 'alt':
+      return `one of ${node.options.length} alternatives`;
+    case 'seq':
+      return 'in this order';
+    case 'empty':
+      return 'nothing';
+    default:
+      return node.type;
+  }
+}
+
+/**
+ * @returns {{depth: number, text: string, tone: string}[]}
+ */
+function explain(ast) {
+  const lines = [];
+  const push = (depth, text, tone = 'node') => lines.push({ depth, text, tone });
+
+  function walk(node, depth) {
+    switch (node.type) {
+      case 'seq':
+        for (const item of node.items) walk(item, depth);
+        return;
+      case 'group':
+        push(depth, describeNode(node), 'branch');
+        walk(node.node, depth + 1);
+        return;
+      case 'repeat':
+        push(depth, describeNode(node), 'repeat');
+        walk(node.node, depth + 1);
+        return;
+      case 'alt':
+        push(depth, describeNode(node), 'branch');
+        node.options.forEach((option, index) => {
+          push(depth + 1, `alternative ${index + 1}`, 'alt');
+          walk(option, depth + 2);
+        });
+        return;
+      default:
+        push(depth, describeNode(node), 'node');
+    }
+  }
+
+  walk(ast, 0);
+  return lines;
+}
+
+  __exports["explain"] = explain;
+
+  });
+  __def("engine/redos.js", function (__exports) {
+/**
+ * Complexity analysis: is this pattern going to survive real input?
+ *
+ * Two independent signals:
+ *
+ *  1. Static — is there a quantifier nested inside an unbounded quantifier
+ *     (`(a+)+`, `(a*)*`)? That shape is the classic exponential blow-up.
+ *  2. Dynamic — actually run the pattern on longer and longer inputs built from
+ *     characters the pattern cares about, count engine steps, and fit the growth
+ *     curve: steps ≈ n^k. k≈1 means linear, k≈2 quadratic, k≥3 or hitting the
+ *     step budget means it explodes.
+ *
+ * It is a heuristic, and it is reported as one. The heat map is the proof.
+ */
+
+const { parse } = __require("engine/parse.js");
+const { compile } = __require("engine/compile.js");
+const { run } = __require("engine/vm.js");
+
+const LENGTHS = [8, 12, 16, 20, 24];
+const STEP_BUDGET = 60000;
+
+const PRESET_SAMPLES = {
+  digit: '7',
+  notDigit: '!',
+  word: 'a',
+  notWord: '!',
+  space: ' ',
+  notSpace: 'a',
+};
+
+function sampleChar(part) {
+  if (part.kind === 'char') return part.ch;
+  if (part.kind === 'range') return part.from;
+  return PRESET_SAMPLES[part.name] ?? 'a';
+}
+
+/** Characters the pattern is built around — the ones worth pumping. */
+function pickPumps(ast) {
+  const found = new Set();
+
+  (function walk(node) {
+    if (!node) return;
+    switch (node.type) {
+      case 'char':
+        found.add(node.ch);
+        break;
+      case 'class':
+        for (const part of node.parts) found.add(sampleChar(part));
+        break;
+      case 'seq':
+        node.items.forEach(walk);
+        break;
+      case 'alt':
+        node.options.forEach(walk);
+        break;
+      case 'group':
+      case 'repeat':
+        walk(node.node);
+        break;
+      default:
+        break;
+    }
+  })(ast);
+
+  const candidates = [...found].filter((ch) => {
+    if (typeof ch !== 'string' || ch.length !== 1) return false;
+    return ch.trim() !== '' || ch === ' ';
+  });
+
+  // Keep the deterministic, interesting ones first.
+  const ordered = candidates.filter((ch) => /[A-Za-z0-9_ ]/.test(ch));
+  const extra = candidates.filter((ch) => !/[A-Za-z0-9_ ]/.test(ch));
+  const pumps = [...new Set([...ordered, ...extra, 'a', '!'])];
+
+  return pumps.slice(0, 3);
+}
+
+function fitExponent(points) {
+  const usable = points.filter((point) => !point.capped && point.steps >= 20);
+  if (usable.length < 2) return 0;
+  const xs = usable.map((point) => Math.log(point.length));
+  const ys = usable.map((point) => Math.log(point.steps));
+  const mx = xs.reduce((a, b) => a + b, 0) / xs.length;
+  const my = ys.reduce((a, b) => a + b, 0) / ys.length;
+  let numerator = 0;
+  let denominator = 0;
+  for (let i = 0; i < xs.length; i++) {
+    numerator += (xs[i] - mx) * (ys[i] - my);
+    denominator += (xs[i] - mx) ** 2;
+  }
+  if (denominator === 0) return 0;
+  return Math.max(0, numerator / denominator);
+}
+
+function staticHints(ast) {
+  const hints = [];
+
+  function hasUnboundedRepeat(node) {
+    if (!node) return false;
+    switch (node.type) {
+      case 'repeat':
+        return node.max === Infinity || hasUnboundedRepeat(node.node);
+      case 'seq':
+        return node.items.some(hasUnboundedRepeat);
+      case 'alt':
+        return node.options.some(hasUnboundedRepeat);
+      case 'group':
+        return hasUnboundedRepeat(node.node);
+      default:
+        return false;
+    }
+  }
+
+  (function walk(node) {
+    if (!node) return;
+    switch (node.type) {
+      case 'repeat':
+        if (node.max === Infinity && hasUnboundedRepeat(node.node)) {
+          hints.push({
+            kind: 'nested-repeat',
+            text: `nested unbounded quantifier ${node.raw ?? ''} — every extra matching character can multiply the work`,
+          });
+        }
+        walk(node.node);
+        break;
+      case 'seq':
+        node.items.forEach(walk);
+        break;
+      case 'alt':
+        node.options.forEach(walk);
+        break;
+      case 'group':
+        walk(node.node);
+        break;
+      default:
+        break;
+    }
+  })(ast);
+
+  return hints;
+}
+
+function verdictFor(candidate) {
+  if (candidate.capped) return 'catastrophic';
+  if (candidate.exponent >= 2.5) return 'catastrophic';
+  if (candidate.exponent >= 1.6) return 'risky';
+  if (candidate.exponent >= 1.2) return 'watch';
+  return 'linear';
+}
+
+const RANK = { linear: 0, watch: 1, risky: 2, catastrophic: 3 };
+
+const MESSAGES = {
+  linear: 'work grows roughly with input length — safe to point at untrusted text',
+  watch: 'slightly super-linear: fine now, but it will get slower on long inputs',
+  risky: 'roughly quadratic — a few hundred characters can already stall the event loop',
+  catastrophic: 'exponential blow-up — a short input can hang the process (ReDoS)',
+};
+
+function analyze(pattern, flags = '', options = {}) {
+  const parsed = parse(pattern, flags);
+  const prog = compile(parsed.ast, parsed.flags, parsed.groupCount);
+  const hints = staticHints(parsed.ast);
+  const pumps = pickPumps(parsed.ast);
+  const stepBudget = options.stepBudget ?? STEP_BUDGET;
+  const lengths = options.lengths ?? LENGTHS;
+
+  let best = null;
+  const tested = [];
+
+  for (const pump of pumps) {
+    const points = [];
+    let capped = false;
+    for (const length of lengths) {
+      const input = pump.repeat(length) + '!';
+      const result = run(prog, input, {
+        start: 0,
+        maxSteps: stepBudget,
+        groupCount: parsed.groupCount,
+      });
+      points.push({ length: input.length, steps: result.steps, capped: result.capped });
+      if (result.capped) {
+        capped = true;
+        break;
+      }
+    }
+
+    const candidate = { pump, points, capped, exponent: fitExponent(points) };
+    candidate.verdict = verdictFor(candidate);
+    candidate.message = MESSAGES[candidate.verdict];
+    tested.push(candidate);
+
+    if (!best || RANK[candidate.verdict] > RANK[best.verdict]) best = candidate;
+    else if (
+      best &&
+      RANK[candidate.verdict] === RANK[best.verdict] &&
+      candidate.exponent > best.exponent
+    ) {
+      best = candidate;
+    }
+  }
+
+  const verdict = best ? best.verdict : 'linear';
+  return {
+    verdict,
+    exponent: best ? best.exponent : 0,
+    message: MESSAGES[verdict],
+    hints,
+    pumps,
+    tested: tested.map((candidate) => ({
+      pump: candidate.pump,
+      verdict: candidate.verdict,
+      exponent: Number(candidate.exponent.toFixed(2)),
+      capped: candidate.capped,
+      points: candidate.points,
+    })),
+    points: best ? best.points : [],
+    worst: best,
+  };
+}
+
+  __exports["pickPumps"] = pickPumps;
+  __exports["staticHints"] = staticHints;
+  __exports["analyze"] = analyze;
+
+  });
+  __def("engine/parse.js", function (__exports) {
+/**
+ * A hand-written parser for JavaScript-flavoured regular expressions.
+ *
+ * The AST it produces is the input to `compile.js`, which turns it into a small
+ * backtracking bytecode. Nothing here (or anywhere else in `engine/`) calls the
+ * native `RegExp` for matching: we need every individual step of the walk, and
+ * the engine has to be inspectable.
+ *
+ * Supported: literals, `.`, character classes (ranges, negation, `\d \w \s` and
+ * their negations), groups (capturing, non-capturing, named), alternation,
+ * greedy/lazy quantifiers `* + ? {n} {n,} {n,m}`, anchors `^ $`, word boundaries
+ * `\b \B`, backreferences `\1` and `\k<name>`, escapes `\n \r \t \f \v \0 \xHH
+ * \uHHHH \u{...} \cX`.
+ *
+ * Not supported (yet): lookahead/lookbehind, possessive quantifiers, `\p{...}`
+ * property escapes. Those throw a RegexSyntaxError with the offset, instead of
+ * silently producing a wrong answer.
+ */
+
+const SUPPORTED_FLAGS = 'dgimsuvy';
+
+class RegexSyntaxError extends Error {
+  constructor(message, index, source) {
+    super(`${message} at index ${index}`);
+    this.name = 'RegexSyntaxError';
+    this.index = index;
+    this.source = source;
+  }
+}
+
+function isWordChar(ch) {
+  return ch !== undefined && /[A-Za-z0-9_]/.test(ch);
+}
+
+/**
+ * @param {string} source regex source, without the surrounding slashes
+ * @param {string} flags  subset of `dgimsuvy`; g/y/d are accepted and ignored
+ * @returns {{ast: object, flags: {i: boolean, m: boolean, s: boolean, unicode: boolean}, groupCount: number, groupNames: (string|null)[]}}
+ */
+function parse(source, flags = '') {
+  if (typeof source !== 'string') throw new TypeError('pattern must be a string');
+  if (typeof flags !== 'string') throw new TypeError('flags must be a string');
+  for (const ch of flags) {
+    if (!SUPPORTED_FLAGS.includes(ch)) {
+      throw new RegexSyntaxError(`unknown flag "${ch}"`, 0, source);
+    }
+  }
+
+  const flagSet = {
+    i: flags.includes('i'),
+    m: flags.includes('m'),
+    s: flags.includes('s'),
+    unicode: flags.includes('u') || flags.includes('v'),
+  };
+
+  let pos = 0;
+  let groupCount = 0;
+  const groupNames = [null];
+  const names = new Map();
+
+  const fail = (message, at = pos) => {
+    throw new RegexSyntaxError(message, at, source);
+  };
+  const peek = (offset = 0) => source[pos + offset];
+  const eat = () => source[pos++];
+  const eof = () => pos >= source.length;
+
+  function parsePattern() {
+    const node = parseAlternation();
+    if (!eof()) fail(`unexpected "${peek()}"`);
+    return node;
+  }
+
+  function parseAlternation() {
+    const options = [parseSequence()];
+    while (!eof() && peek() === '|') {
+      pos++;
+      options.push(parseSequence());
+    }
+    return options.length === 1 ? options[0] : { type: 'alt', options };
+  }
+
+  function parseSequence() {
+    const items = [];
+    while (!eof() && peek() !== '|' && peek() !== ')') {
+      items.push(parseQuantified());
+    }
+    if (items.length === 0) return { type: 'empty' };
+    if (items.length === 1) return items[0];
+    return { type: 'seq', items };
+  }
+
+  function parseQuantified() {
+    const atom = parseAtom();
+    const quantifier = parseQuantifier();
+    if (!quantifier) return atom;
+    if (atom.type === 'assert') fail('quantifier cannot follow an assertion', pos);
+    return {
+      type: 'repeat',
+      min: quantifier.min,
+      max: quantifier.max,
+      greedy: quantifier.greedy,
+      node: atom,
+      raw: atom.raw + quantifier.raw,
+    };
+  }
+
+  function parseQuantifier() {
+    if (eof()) return null;
+    const start = pos;
+    const ch = peek();
+    let min;
+    let max;
+
+    if (ch === '*') {
+      pos++;
+      min = 0;
+      max = Infinity;
+    } else if (ch === '+') {
+      pos++;
+      min = 1;
+      max = Infinity;
+    } else if (ch === '?') {
+      pos++;
+      min = 0;
+      max = 1;
+    } else if (ch === '{') {
+      const match = /^\{(\d+)(,(\d*)?)?\}/.exec(source.slice(pos));
+      if (!match) return null;
+      pos += match[0].length;
+      min = Number(match[1]);
+      if (match[2] === undefined) max = min;
+      else if (match[3] === undefined || match[3] === '') max = Infinity;
+      else max = Number(match[3]);
+      if (max < min) fail('numbers out of order in {} quantifier', start);
+    } else {
+      return null;
+    }
+
+    let greedy = true;
+    if (!eof() && peek() === '?') {
+      pos++;
+      greedy = false;
+    } else if (!eof() && peek() === '+') {
+      fail('possessive quantifiers are not supported yet');
+    }
+    return { min, max, greedy, raw: source.slice(start, pos) };
+  }
+
+  function parseAtom() {
+    const start = pos;
+    if (peek() === '\\') {
+      return parseEscape(start, false);
+    }
+    const ch = eat();
+    switch (ch) {
+      case '|':
+      case ')':
+        return fail(`unexpected "${ch}"`, start);
+      case '^':
+        return { type: 'assert', kind: 'bol', raw: '^' };
+      case '$':
+        return { type: 'assert', kind: 'eol', raw: '$' };
+      case '.':
+        return { type: 'any', raw: '.' };
+      case '(':
+        return parseGroup(start);
+      case '[':
+        return parseClass(start);
+      case '*':
+      case '+':
+      case '?':
+        return fail('nothing to repeat', start);
+      default:
+        return { type: 'char', ch, raw: ch };
+    }
+  }
+
+  function parseGroup(start) {
+    let index = null;
+    let name = null;
+
+    if (peek() === '?') {
+      const next = peek(1);
+      if (next === ':') {
+        pos += 2;
+      } else if (next === '<') {
+        if (peek(2) === '=' || peek(2) === '!') fail('lookbehind is not supported yet', start);
+        pos += 2;
+        const nameStart = pos;
+        while (!eof() && peek() !== '>') pos++;
+        if (eof()) fail('unterminated group name', nameStart);
+        name = source.slice(nameStart, pos);
+        pos++; // '>'
+        if (!/^[A-Za-z_$][A-Za-z0-9_$]*$/.test(name)) {
+          fail(`invalid group name "${name}"`, nameStart);
+        }
+        index = ++groupCount;
+        if (names.has(name)) fail(`duplicate group name "${name}"`, nameStart);
+        names.set(name, index);
+        groupNames[index] = name;
+      } else if (next === '=' || next === '!') {
+        fail('lookahead is not supported yet', start);
+      } else {
+        fail(`invalid group syntax "(?${next ?? ''}"`, start);
+      }
+    } else {
+      index = ++groupCount;
+      groupNames[index] = null;
+    }
+
+    const node = parseAlternation();
+    if (eof()) fail('unterminated group', start);
+    if (eat() !== ')') fail('unterminated group', start);
+    return { type: 'group', index, name, node, raw: source.slice(start, pos) };
+  }
+
+  function parseClass(start) {
+    const negated = peek() === '^';
+    if (negated) pos++;
+    const parts = [];
+    let first = true;
+
+    for (;;) {
+      if (eof()) fail('unterminated character class', start);
+      if (peek() === ']') {
+        // `[]` matches nothing and `[^]` matches everything — both are legal JS.
+        pos++;
+        break;
+      }
+      first = false;
+
+      let ch;
+      if (peek() === '\\') {
+        const escaped = parseEscape(pos, true);
+        if (escaped.type === 'class') {
+          parts.push(...escaped.parts);
+          continue;
+        }
+        if (escaped.type !== 'char') fail('invalid character class', pos);
+        ch = escaped.ch;
+      } else {
+        ch = eat();
+      }
+
+      const hasRange = peek() === '-' && peek(1) !== ']' && peek(1) !== undefined;
+      if (hasRange) {
+        pos++; // '-'
+        let hi;
+        if (peek() === '\\') {
+          const escaped = parseEscape(pos, true);
+          if (escaped.type !== 'char') fail('invalid range end', pos);
+          hi = escaped.ch;
+        } else {
+          hi = eat();
+        }
+        if (hi < ch) fail('range out of order in character class', start);
+        parts.push({ kind: 'range', from: ch, to: hi });
+      } else {
+        parts.push({ kind: 'char', ch });
+      }
+    }
+
+    if (first && parts.length === 0 && negated) {
+      // `[^]` — only reachable via the `]` branch above.
+    }
+    return { type: 'class', negated, parts, raw: source.slice(start, pos) };
+  }
+
+  function preset(name, raw) {
+    return { type: 'class', negated: false, parts: [{ kind: 'preset', name }], raw };
+  }
+
+  function parseEscape(start, inClass) {
+    pos++; // backslash
+    if (eof()) fail('trailing backslash', start);
+    const ch = eat();
+    const raw = '\\' + ch;
+
+    switch (ch) {
+      case 'd':
+        return preset('digit', raw);
+      case 'D':
+        return preset('notDigit', raw);
+      case 'w':
+        return preset('word', raw);
+      case 'W':
+        return preset('notWord', raw);
+      case 's':
+        return preset('space', raw);
+      case 'S':
+        return preset('notSpace', raw);
+      case 'b':
+        if (inClass) return { type: 'char', ch: '\b', raw };
+        return { type: 'assert', kind: 'wordb', raw };
+      case 'B':
+        if (inClass) fail('\\B is not valid inside a character class', start);
+        return { type: 'assert', kind: 'nwordb', raw };
+      case 'n':
+        return { type: 'char', ch: '\n', raw };
+      case 'r':
+        return { type: 'char', ch: '\r', raw };
+      case 't':
+        return { type: 'char', ch: '\t', raw };
+      case 'f':
+        return { type: 'char', ch: '\f', raw };
+      case 'v':
+        return { type: 'char', ch: '\v', raw };
+      case '0':
+        if (/[0-9]/.test(peek() ?? '')) fail('octal escapes are not supported', start);
+        return { type: 'char', ch: '\0', raw };
+      case 'x': {
+        const hex = source.slice(pos, pos + 2);
+        if (!/^[0-9a-fA-F]{2}$/.test(hex)) fail('invalid \\x escape', start);
+        pos += 2;
+        return { type: 'char', ch: String.fromCharCode(parseInt(hex, 16)), raw: raw + hex };
+      }
+      case 'u': {
+        if (peek() === '{') {
+          const close = source.indexOf('}', pos);
+          if (close < 0) fail('invalid \\u escape', start);
+          const hex = source.slice(pos + 1, close);
+          if (!/^[0-9a-fA-F]{1,6}$/.test(hex)) fail('invalid \\u escape', start);
+          pos = close + 1;
+          return { type: 'char', ch: String.fromCodePoint(parseInt(hex, 16)), raw: source.slice(start, pos) };
+        }
+        const hex = source.slice(pos, pos + 4);
+        if (!/^[0-9a-fA-F]{4}$/.test(hex)) fail('invalid \\u escape', start);
+        pos += 4;
+        return { type: 'char', ch: String.fromCharCode(parseInt(hex, 16)), raw: raw + hex };
+      }
+      case 'c': {
+        const letter = eat();
+        if (!letter || !/[A-Za-z]/.test(letter)) fail('invalid \\c escape', start);
+        return {
+          type: 'char',
+          ch: String.fromCharCode(letter.toUpperCase().charCodeAt(0) - 64),
+          raw: raw + letter,
+        };
+      }
+      case 'k': {
+        if (peek() !== '<') fail('invalid \\k escape', start);
+        const close = source.indexOf('>', pos);
+        if (close < 0) fail('unterminated named backreference', start);
+        const name = source.slice(pos + 1, close);
+        pos = close + 1;
+        const index = names.get(name);
+        if (index === undefined) fail(`unknown group name "${name}"`, start);
+        return { type: 'backref', index, name, raw: `\\k<${name}>` };
+      }
+      default: {
+        if (/[1-9]/.test(ch)) {
+          let digits = ch;
+          while (/[0-9]/.test(peek() ?? '')) digits += eat();
+          const index = Number(digits);
+          if (index > groupCount) {
+            fail(`backreference \\${digits} refers to a group that does not exist yet`, start);
+          }
+          return { type: 'backref', index, raw: '\\' + digits };
+        }
+        // Identity escape: `\.`, `\-`, `\/`, `\{` ... all mean the literal char.
+        return { type: 'char', ch, raw };
+      }
+    }
+  }
+
+  const ast = parsePattern();
+  return { ast, flags: flagSet, groupCount, groupNames, source };
+}
+
+  __exports["isWordChar"] = isWordChar;
+  __exports["parse"] = parse;
+  __exports["RegexSyntaxError"] = RegexSyntaxError;
+  __exports["SUPPORTED_FLAGS"] = SUPPORTED_FLAGS;
+
+  });
+  __def("engine/compile.js", function (__exports) {
+/**
+ * AST -> backtracking bytecode.
+ *
+ * A tiny instruction set, chosen so a single-threaded backtracking VM can run it
+ * and report what it is doing at every step:
+ *
+ *   char c        consume c
+ *   any           consume any character (optionally including newlines)
+ *   class [...]   consume one character from a set
+ *   split a, b    choice point: prefer `a`, remember `b`
+ *   jmp target    unconditional jump
+ *   save slot     record current position into a capture slot
+ *   assert kind   zero-width check (^ $ \b \B)
+ *   backref n     consume a previous capture
+ *   match         done
+ */
+
+const { RegexSyntaxError, isWordChar } = __require("engine/parse.js");
+
+const MAX_PROGRAM = 20000;
+
+const SPACE_RE = /[\s\u00a0\u1680\u2000-\u200a\u2028\u2029\u202f\u205f\u3000\ufeff]/;
+
+const PRESETS = {
+  digit: (ch) => ch >= '0' && ch <= '9',
+  word: (ch) => isWordChar(ch),
+  space: (ch) => SPACE_RE.test(ch),
+};
+
+/**
+ * Build a predicate for a character class. Case-insensitive matching tests the
+ * original char plus both case folds, which mirrors how `[A-Z]` with /i behaves
+ * for ASCII input without needing Unicode case tables.
+ */
+function buildClassTest(node, caseInsensitive) {
+  const tests = node.parts.map((part) => {
+    if (part.kind === 'char') return (ch) => ch === part.ch;
+    if (part.kind === 'range') return (ch) => ch >= part.from && ch <= part.to;
+    if (part.name.startsWith('not')) {
+      const baseName = part.name.slice(3);
+      const base = PRESETS[baseName.charAt(0).toLowerCase() + baseName.slice(1)];
+      if (!base) throw new Error(`unknown class preset: ${part.name}`);
+      return (ch) => !base(ch);
+    }
+    return PRESETS[part.name];
+  });
+
+  const hit = (ch) => tests.some((test) => test(ch));
+
+  if (!caseInsensitive) {
+    return node.negated ? (ch) => !hit(ch) : (ch) => hit(ch);
+  }
+  return (ch) => {
+    const matched = hit(ch) || hit(ch.toLowerCase()) || hit(ch.toUpperCase());
+    return node.negated ? !matched : matched;
+  };
+}
+
+/** Can this node match an empty string? Used to decide whether a loop needs
+ * an explicit "did this iteration consume anything?" check. */
+function canMatchEmpty(node) {
+  if (!node) return true;
+  switch (node.type) {
+    case 'empty':
+    case 'assert':
+      return true;
+    case 'char':
+    case 'any':
+    case 'class':
+      return false;
+    case 'backref':
+      return true; // unmatched groups match the empty string
+    case 'group':
+      return canMatchEmpty(node.node);
+    case 'seq':
+      return node.items.every(canMatchEmpty);
+    case 'alt':
+      return node.options.some(canMatchEmpty);
+    case 'repeat':
+      return node.min === 0 || canMatchEmpty(node.node);
+    default:
+      return true;
+  }
+}
+
+function compile(ast, flags, groupCount = 0) {
+  const prog = [];
+  const baseSlot = 2 * (groupCount + 1);
+  let extraSlots = 0;
+
+  const emit = (instr) => {
+    if (prog.length >= MAX_PROGRAM) {
+      throw new RegexSyntaxError(
+        `pattern compiles to more than ${MAX_PROGRAM} instructions`,
+        0,
+        '',
+      );
+    }
+    prog.push(instr);
+    return prog.length - 1;
+  };
+
+  function compileNode(node) {
+    switch (node.type) {
+      case 'empty':
+        break;
+
+      case 'seq':
+        for (const item of node.items) compileNode(item);
+        break;
+
+      case 'alt': {
+        const jumps = [];
+        for (let k = 0; k < node.options.length; k++) {
+          const isLast = k === node.options.length - 1;
+          if (isLast) {
+            compileNode(node.options[k]);
+            break;
+          }
+          const splitIndex = emit({ op: 'split', body: 0, exit: 0, greedy: true, raw: '|' });
+          compileNode(node.options[k]);
+          jumps.push(emit({ op: 'jmp', target: 0, raw: '' }));
+          prog[splitIndex].body = splitIndex + 1;
+          prog[splitIndex].exit = prog.length;
+        }
+        const end = prog.length;
+        for (const jump of jumps) prog[jump].target = end;
+        break;
+      }
+
+      case 'char':
+        emit({
+          op: 'char',
+          ch: flags.i ? node.ch.toLowerCase() : node.ch,
+          ci: flags.i,
+          raw: node.raw,
+        });
+        break;
+
+      case 'any':
+        emit({ op: 'any', dotAll: flags.s, raw: '.' });
+        break;
+
+      case 'class':
+        emit({
+          op: 'class',
+          test: buildClassTest(node, flags.i),
+          negated: node.negated,
+          raw: node.raw,
+        });
+        break;
+
+      case 'group':
+        if (node.index !== null) emit({ op: 'save', slot: 2 * node.index, raw: '(' });
+        compileNode(node.node);
+        if (node.index !== null) emit({ op: 'save', slot: 2 * node.index + 1, raw: ')' });
+        break;
+
+      case 'repeat':
+        compileRepeat(node);
+        break;
+
+      case 'assert':
+        emit({ op: 'assert', kind: node.kind, multiline: flags.m, raw: node.raw });
+        break;
+
+      case 'backref':
+        emit({ op: 'backref', index: node.index, ci: flags.i, raw: node.raw });
+        break;
+
+      default:
+        throw new Error(`unknown AST node: ${node.type}`);
+    }
+  }
+
+  function compileStar(body, greedy) {
+    const splitIndex = emit({ op: 'split', body: 0, exit: 0, greedy, raw: greedy ? '*' : '*?' });
+    const bodyStart = prog.length;
+
+    // A loop whose body can match the empty string would spin forever. Mark the
+    // position at iteration start and bail out when the body did not move it.
+    // This must NOT be a global memo of visited positions: re-walking the same
+    // position is exactly the exponential behaviour this tool exists to show.
+    const emptyBody = canMatchEmpty(body);
+    const slot = emptyBody ? baseSlot + extraSlots++ : -1;
+    if (emptyBody) emit({ op: 'mark', slot, raw: '' });
+
+    compileNode(body);
+
+    let progressIndex = -1;
+    if (emptyBody) progressIndex = emit({ op: 'progress', slot, exit: 0, raw: '' });
+    emit({ op: 'jmp', target: splitIndex, raw: '' });
+
+    const end = prog.length;
+    prog[splitIndex].body = bodyStart;
+    prog[splitIndex].exit = end;
+    if (emptyBody) prog[progressIndex].exit = end;
+  }
+
+  function compileRepeat(node) {
+    for (let k = 0; k < node.min; k++) compileNode(node.node);
+
+    if (node.max === Infinity) {
+      compileStar(node.node, node.greedy);
+      return;
+    }
+
+    // a{2,4} -> aa(a(a)?)? — a flat chain of optionals, all exits to the end.
+    const splits = [];
+    for (let k = node.min; k < node.max; k++) {
+      const splitIndex = emit({ op: 'split', body: 0, exit: 0, greedy: node.greedy, raw: '?' });
+      splits.push(splitIndex);
+      prog[splitIndex].body = prog.length;
+      compileNode(node.node);
+    }
+    const end = prog.length;
+    for (const splitIndex of splits) prog[splitIndex].exit = end;
+  }
+
+  compileNode(ast);
+  emit({ op: 'match', raw: '' });
+  prog.extraSlots = extraSlots;
+  return prog;
+}
+
+function quote(text) {
+  return JSON.stringify(text);
+}
+
+function formatInstruction(instr) {
+  switch (instr.op) {
+    case 'char':
+      return `char ${quote(instr.ch)}${instr.ci ? ' (i)' : ''}`;
+    case 'any':
+      return instr.dotAll ? 'any char (incl. \\n)' : 'any char';
+    case 'class':
+      return `class ${instr.raw || '?'}`;
+    case 'split':
+      return `split  ▸${instr.body}  else ${instr.exit}${instr.greedy ? '' : '  (lazy)'}`;
+    case 'jmp':
+      return `jmp    →${instr.target}`;
+    case 'save':
+      return `save   slot ${instr.slot}`;
+    case 'assert':
+      return `assert ${instr.kind}`;
+    case 'backref':
+      return `backref group ${instr.index}`;
+    case 'mark':
+      return `mark   slot ${instr.slot}`;
+    case 'progress':
+      return `progress slot ${instr.slot} else →${instr.exit}`;
+    case 'match':
+      return 'MATCH';
+    default:
+      return instr.op;
+  }
+}
+
+function disassemble(prog) {
+  return prog.map((instr, index) => ({
+    index,
+    op: instr.op,
+    text: formatInstruction(instr),
+  }));
+}
+
+  __exports["buildClassTest"] = buildClassTest;
+  __exports["canMatchEmpty"] = canMatchEmpty;
+  __exports["compile"] = compile;
+  __exports["formatInstruction"] = formatInstruction;
+  __exports["disassemble"] = disassemble;
+  __exports["MAX_PROGRAM"] = MAX_PROGRAM;
+
+  });
+  __def("engine/vm.js", function (__exports) {
+/**
+ * The backtracking virtual machine.
+ *
+ * The point of this file is not speed — it is *observability*. Every instruction
+ * is executed in a loop with an explicit choice-point stack, so the VM can
+ * report, for any step, where it is in the program, where it is in the input,
+ * how deep the choice stack is, and which characters it keeps re-testing.
+ *
+ * That last number is the whole product: a hot position in `visits` is the
+ * difference between "my regex is broken" and "my regex is exponential".
+ */
+
+const { isWordChar } = __require("engine/parse.js");
+
+const DEFAULT_MAX_STEPS = 250000;
+
+/**
+ * Run one match attempt starting at `start`.
+ *
+ * @returns {{matched: boolean, steps: number, capped: boolean, start: number,
+ *            end: number, saves: number[]|null, trace: object[]|null,
+ *            visits: Uint32Array|null, depth: number}}
+ */
+function run(prog, input, options = {}) {
+  const start = options.start ?? 0;
+  const maxSteps = options.maxSteps ?? DEFAULT_MAX_STEPS;
+  const groupCount = options.groupCount ?? 0;
+  const traceSink = options.trace ? (options.traceSink ?? []) : null;
+  const traceLimit = options.traceLimit ?? 20000;
+  const saveSnapshots = options.saveSnapshots ?? false;
+  const visits = options.visits ?? null;
+
+  const n = input.length;
+  const slotCount = 2 * (groupCount + 1) + (prog.extraSlots ?? 0);
+  const saves = new Int32Array(slotCount).fill(-1);
+  saves[0] = start;
+
+  let ip = 0;
+  let sp = start;
+  let steps = 0;
+  let capped = false;
+  let depth = 0;
+  const stack = [];
+  // Empty-capable loop bodies: snapshot of the capture slots at iteration start,
+  // so a stalled iteration can be discarded the way real engines do.
+  const marks = new Array(slotCount).fill(null);
+
+  function record(kind, extra) {
+    if (!traceSink || traceSink.length >= traceLimit) return;
+    const step = { i: traceSink.length, ip, sp, op: prog[ip] ? prog[ip].op : '?', kind };
+    if (extra) Object.assign(step, extra);
+    if (saveSnapshots) step.saves = Array.from(saves);
+    traceSink.push(step);
+  }
+
+  function finish(matched) {
+    return {
+      matched,
+      steps,
+      capped,
+      start,
+      end: matched ? saves[1] : -1,
+      saves: matched ? Array.from(saves) : null,
+      trace: traceSink,
+      visits,
+      depth: stack.length,
+    };
+  }
+
+  function backtrack() {
+    if (stack.length === 0) return false;
+    const frame = stack.pop();
+    ip = frame.ip;
+    sp = frame.sp;
+    for (let k = 0; k < slotCount; k++) saves[k] = frame.saves[k];
+    depth = stack.length;
+    record('backtrack');
+    return true;
+  }
+
+  for (;;) {
+    if (steps >= maxSteps) {
+      capped = true;
+      break;
+    }
+    const instr = prog[ip];
+    if (!instr) {
+      capped = true;
+      break;
+    }
+    steps++;
+
+    switch (instr.op) {
+      case 'char': {
+        const ch = input[sp];
+        const ok = ch !== undefined && (instr.ci ? ch.toLowerCase() === instr.ch : ch === instr.ch);
+        if (visits) visits[Math.min(sp, n)]++;
+        if (ok) {
+          record('consume', { ch });
+          sp++;
+          ip++;
+        } else {
+          record('fail', { ch });
+          if (!backtrack()) return finish(false);
+        }
+        break;
+      }
+
+      case 'any': {
+        const ch = input[sp];
+        const ok = ch !== undefined && (instr.dotAll || ch !== '\n');
+        if (visits) visits[Math.min(sp, n)]++;
+        if (ok) {
+          record('consume', { ch });
+          sp++;
+          ip++;
+        } else {
+          record('fail', { ch });
+          if (!backtrack()) return finish(false);
+        }
+        break;
+      }
+
+      case 'class': {
+        const ch = input[sp];
+        const ok = ch !== undefined && instr.test(ch);
+        if (visits) visits[Math.min(sp, n)]++;
+        if (ok) {
+          record('consume', { ch });
+          sp++;
+          ip++;
+        } else {
+          record('fail', { ch });
+          if (!backtrack()) return finish(false);
+        }
+        break;
+      }
+
+      case 'assert': {
+        let ok;
+        if (instr.kind === 'bol') {
+          ok = sp === 0 || (instr.multiline && input[sp - 1] === '\n');
+        } else if (instr.kind === 'eol') {
+          ok = sp === n || (instr.multiline && input[sp] === '\n');
+        } else {
+          const before = sp > 0 ? isWordChar(input[sp - 1]) : false;
+          const after = sp < n ? isWordChar(input[sp]) : false;
+          ok = instr.kind === 'wordb' ? before !== after : before === after;
+        }
+        if (visits) visits[Math.min(sp, n)]++;
+        if (ok) {
+          record('assert-ok');
+          ip++;
+        } else {
+          record('fail');
+          if (!backtrack()) return finish(false);
+        }
+        break;
+      }
+
+      case 'save': {
+        const previous = saves[instr.slot];
+        saves[instr.slot] = sp;
+        record('save', { slot: instr.slot, pos: sp });
+        // A snapshot is only needed when backtracking past this point can undo it.
+        if (stack.length) {
+          // nothing to do: each frame keeps its own copy
+        }
+        ip++;
+        void previous;
+        break;
+      }
+
+      case 'split': {
+        if (instr.greedy) {
+          stack.push({ ip: instr.exit, sp, saves: saves.slice() });
+          depth = stack.length;
+          record('split', { target: instr.body, depth });
+          ip = instr.body;
+        } else {
+          stack.push({ ip: instr.body, sp, saves: saves.slice() });
+          depth = stack.length;
+          record('split', { target: instr.exit, depth });
+          ip = instr.exit;
+        }
+        break;
+      }
+
+      case 'mark': {
+        saves[instr.slot] = sp;
+        marks[instr.slot] = Array.from(saves);
+        record('mark', { slot: instr.slot });
+        ip++;
+        break;
+      }
+
+      case 'progress': {
+        if (sp === saves[instr.slot]) {
+          // The body matched the empty string: undo its captures and leave the loop.
+          const snapshot = marks[instr.slot];
+          if (snapshot) {
+            for (let k = 0; k < slotCount; k++) saves[k] = snapshot[k];
+          }
+          record('progress', { stalled: true });
+          ip = instr.exit;
+        } else {
+          record('progress', { stalled: false });
+          ip++;
+        }
+        break;
+      }
+
+      case 'jmp':
+        record('jmp', { target: instr.target });
+        ip = instr.target;
+        break;
+
+      case 'backref': {
+        const from = saves[2 * instr.index];
+        const to = saves[2 * instr.index + 1];
+        const length = from >= 0 && to >= 0 ? to - from : 0;
+        const captured = length > 0 ? input.slice(from, to) : '';
+        const candidate = input.slice(sp, sp + length);
+        const ok =
+          length === 0 ||
+          (instr.ci ? candidate.toLowerCase() === captured.toLowerCase() : candidate === captured);
+        if (visits) visits[Math.min(sp, n)]++;
+        if (ok) {
+          record('backref', { text: captured });
+          sp += length;
+          ip++;
+        } else {
+          record('fail', { text: captured });
+          if (!backtrack()) return finish(false);
+        }
+        break;
+      }
+
+      case 'match': {
+        saves[1] = sp;
+        record('match');
+        return finish(true);
+      }
+
+      default:
+        throw new Error(`unknown instruction: ${instr.op}`);
+    }
+  }
+
+  return finish(false);
+}
+
+/**
+ * Leftmost-first search, exactly like `RegExp.prototype.exec` without /g:
+ * try every start position until one matches.
+ */
+function search(prog, input, options = {}) {
+  const maxSteps = options.maxSteps ?? DEFAULT_MAX_STEPS;
+  const groupCount = options.groupCount ?? 0;
+  const visits = options.visits ?? new Uint32Array(input.length + 1);
+  const traceSink = options.trace ? (options.traceSink ?? []) : null;
+  const traceLimit = options.traceLimit ?? 20000;
+  const saveSnapshots = options.saveSnapshots ?? false;
+
+  let steps = 0;
+  let capped = false;
+  let matched = null;
+  const attempts = [];
+
+  for (let start = 0; start <= input.length; start++) {
+    const remaining = maxSteps - steps;
+    if (remaining <= 0) {
+      capped = true;
+      break;
+    }
+    const result = run(prog, input, {
+      start,
+      maxSteps: remaining,
+      groupCount,
+      visits,
+      trace: Boolean(traceSink),
+      traceSink,
+      traceLimit,
+      saveSnapshots,
+    });
+    attempts.push({ start, steps: result.steps, matched: result.matched, capped: result.capped });
+    steps += result.steps;
+    if (result.matched) {
+      matched = result;
+      break;
+    }
+    if (result.capped) {
+      capped = true;
+      break;
+    }
+  }
+
+  return {
+    matched: Boolean(matched && matched.matched),
+    start: matched ? matched.start : -1,
+    end: matched ? matched.end : -1,
+    saves: matched ? matched.saves : null,
+    steps,
+    capped,
+    attempts,
+    visits: matched ? matched.visits : visits,
+    trace: traceSink,
+  };
+}
+
+  __exports["run"] = run;
+  __exports["search"] = search;
+  __exports["DEFAULT_MAX_STEPS"] = DEFAULT_MAX_STEPS;
+
+  });
+  __require("app/main.js");
+})();
+</script>
+  </body>
+</html>
