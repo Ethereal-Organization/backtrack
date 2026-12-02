@@ -63,6 +63,8 @@ function parseArgs(argv) {
   if (options.text === null) options.text = positional[1] ?? '';
   if (options.file) options.text = readFileSync(options.file, 'utf8').replace(/\r?\n$/, '');
   if (!Number.isFinite(options.limit) || options.limit <= 0) usage('--limit must be a positive number');
+  // Gating on a verdict you skipped measuring would always pass.
+  if (options.ci) options.analysis = true;
 
   return { pattern, options };
 }

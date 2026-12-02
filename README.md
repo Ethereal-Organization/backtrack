@@ -7,10 +7,14 @@ A regex backtracking profiler, ReDoS detector and explainer. One HTML file, one 
 ```
 /(a+)+$/  on  "aaaaaaaaaaaaaaaaaaaaaaaaaa!"
               ▁▁▁▁▁▁▁▁▁▁▁▁▁▁▂▂▃▃▄▄▅▅▆▆▇▇█
-                                       ▲ position 26 · 44,112 visits
+                                       ▲ position 26 · 39,468 visits
 ```
 
 Regex testers tell you *that* a pattern did not match. `backtrack` tells you *why*: which instruction it was on, where in the string it was, how deep the choice stack was, and — the number nobody shows you — **how many times it went back to each character**.
+
+![backtrack's UI on (a+)+$ against a run of a's: no match, 400,000 engine steps, and a heat map that runs from cold grey to red across the input](docs/screenshot.png)
+
+*`(a+)+$` on 26 `a`s and a `!`: every position re-tested, the last one 39,468 times. The step debugger below the heat map shows the instruction that caused it.*
 
 ---
 
@@ -68,14 +72,14 @@ backtrack · regex backtracking profiler
   backtracking heat (visits per position, log scale)
   aaaaaaaaaaaaaaaaaaaaaaaaaa!
   ▁▁▁▁▁▁▁▁▁▁▁▁▁▁▂▂▃▃▄▄▅▅▆▆▇▇█
-  hottest: position 26 · 44,112 visits
+  hottest: position 26 · 39,468 visits
 
   captured
     #1               unmatched
 
   complexity  CATASTROPHIC  exponential  exponential blow-up — a short input can hang the process (ReDoS)
-      9 chars        2,161 steps  █
-     13 chars       34,797 steps  ██████████████
+      9 chars        2,417 steps  █
+     13 chars       38,893 steps  ██████████████
      17 chars      60,000+ steps  ████████████████████████
 
   ! nested unbounded quantifier (a+)+ — every extra matching character can multiply the work
@@ -136,7 +140,7 @@ pattern ──▶ parse.js ──▶ AST ──▶ compile.js ──▶ bytecode
 ```
 
 1. **`engine/parse.js`** — hand-written recursive-descent parser for JS-flavoured regex. No `RegExp` constructor anywhere: the pattern has to be understood, not delegated.
-2. **`engine/compile.js`** — AST → a seven-instruction language (`char`, `any`, `class`, `split`, `jmp`, `save`, `assert`, `backref`, `match`). `{n,m}` becomes a flat chain of `split`s; `*` becomes a loop with a zero-width guard so `(a?)*` cannot spin forever.
+2. **`engine/compile.js`** — AST → a twelve-instruction language (`char`, `any`, `class`, `split`, `jmp`, `save`, `assert`, `backref`, `reset`, `mark`, `progress`, `match`). `{n,m}` becomes a flat chain of `split`s. Loops whose body can match the empty string get a `mark`/`progress` pair, and every repetition iteration starts by `reset`ting the groups it contains.
 3. **`engine/vm.js`** — single-threaded backtracking VM with an explicit choice-point stack. Every instruction records `{ ip, sp, kind }`; every character test increments `visits[sp]`. That array *is* the heat map.
 4. **`engine/redos.js`** — pumps the pattern with characters it cares about, measures steps at increasing lengths, least-squares fits the exponent, and ranks the result. Heuristic, labelled as such.
 5. **`app/main.js`** — the UI: heat map, step player, bytecode view, capture table, complexity bars. No framework.
@@ -147,7 +151,17 @@ You cannot ask V8 which position it re-tested 12 million times. Instrumenting yo
 
 ### Tests
 
-`npm test` runs the engine against **native `RegExp`** on a corpus of ~50 patterns covering groups, laziness, backreferences, boundaries, flags and edge cases, comparing match offset, matched text and every capture group. If the hand-written engine and V8 disagree, the build fails.
+`npm test` checks the engine against **native `RegExp`** as an oracle: match offset, matched text and *every capture group*. If the hand-written engine and V8 disagree, the build fails.
+
+- **Curated corpus** (~50 patterns): groups, laziness, backreferences, boundaries, flags, `[]`/`[^]`, `{n,m}` chains.
+- **Differential fuzz** (~5,000 cases): every atom × quantifier, two-piece compositions like `(a?)(a*)?`, and nested/empty loops such as `((a)|(b))*`, `(a??)*(b?)`, `(a*)*b`.
+
+The fuzz exists because captures around repetition are where engines quietly diverge. Two ECMA-262 rules are implemented explicitly for that reason:
+
+1. **A zero-width iteration is rejected** once the minimum is satisfied — so `/(a?)?/` leaves its group *unmatched*, and `/(a??)*(b?)/` on `"a"` matches `"a"` rather than `""`.
+2. **Groups inside a repetition are cleared at each iteration** — so `/((a)|(b))*/` on `"ab"` leaves `(a)` unmatched even though it matched first.
+
+Without those, a debugger shows captures the real engine would never produce.
 
 ## Limits (read these)
 

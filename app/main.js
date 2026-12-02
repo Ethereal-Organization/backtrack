@@ -260,10 +260,14 @@ function describeStep(step) {
       return `jump to instruction ${step.target}`;
     case 'mark':
       return `marked position ${step.sp} as the start of this loop iteration`;
+    case 'reset': {
+      const groups = [...new Set(step.slots.map((slot) => slot >>> 1))];
+      return `cleared capture group${groups.length === 1 ? '' : 's'} ${groups.join(', ')} for this iteration`;
+    }
     case 'progress':
       return step.stalled
-        ? 'this iteration consumed nothing — leaving the loop instead of spinning'
-        : 'this iteration consumed input — looping again';
+        ? 'this iteration consumed nothing — rejected as a failed branch, backtracking'
+        : 'this iteration consumed input — continuing the loop';
     case 'backtrack':
       return `out of options here — restored the last choice point (instruction ${step.ip}, position ${step.sp})`;
     case 'match':

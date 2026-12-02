@@ -83,9 +83,52 @@ export function canMatchEmpty(node) {
   }
 }
 
+/** Highest capture index used anywhere in the tree. Guards against a caller
+ * compiling without the group count and having tracker slots collide with
+ * capture slots. */
+function maxGroupIndex(node) {
+  if (!node) return 0;
+  switch (node.type) {
+    case 'group':
+      return Math.max(node.index ?? 0, maxGroupIndex(node.node));
+    case 'seq':
+      return node.items.reduce((max, item) => Math.max(max, maxGroupIndex(item)), 0);
+    case 'alt':
+      return node.options.reduce((max, option) => Math.max(max, maxGroupIndex(option)), 0);
+    case 'repeat':
+      return maxGroupIndex(node.node);
+    default:
+      return 0;
+  }
+}
+
+/** Capture group indices contained in a subtree, in ascending order. */
+function collectGroups(node, out = []) {
+  if (!node) return out;
+  switch (node.type) {
+    case 'group':
+      if (node.index !== null) out.push(node.index);
+      collectGroups(node.node, out);
+      break;
+    case 'seq':
+      for (const item of node.items) collectGroups(item, out);
+      break;
+    case 'alt':
+      for (const option of node.options) collectGroups(option, out);
+      break;
+    case 'repeat':
+      collectGroups(node.node, out);
+      break;
+    default:
+      break;
+  }
+  return out;
+}
+
 export function compile(ast, flags, groupCount = 0) {
   const prog = [];
-  const baseSlot = 2 * (groupCount + 1);
+  const groupSlots = 2 * (Math.max(groupCount, maxGroupIndex(ast)) + 1);
+  const baseSlot = groupSlots;
   let extraSlots = 0;
 
   const emit = (instr) => {
@@ -173,12 +216,22 @@ export function compile(ast, flags, groupCount = 0) {
     }
   }
 
+  /** Every repetition iteration starts with the groups inside its body cleared
+   * (ECMA-262 RepeatMatcher), which is why the pattern `((a)|(b))*` on "ab"
+   * leaves `(a)` unmatched even though it matched during the first iteration. */
+  function emitIterationStart(body) {
+    const cleared = collectGroups(body).map((index) => 2 * index).flatMap((slot) => [slot, slot + 1]);
+    if (cleared.length) emit({ op: 'reset', slots: cleared, raw: '' });
+  }
+
   function compileStar(body, greedy) {
     const splitIndex = emit({ op: 'split', body: 0, exit: 0, greedy, raw: greedy ? '*' : '*?' });
     const bodyStart = prog.length;
+    emitIterationStart(body);
 
     // A loop whose body can match the empty string would spin forever. Mark the
-    // position at iteration start and bail out when the body did not move it.
+    // position at iteration start; `progress` fails the iteration if the body
+    // did not move it, so backtracking falls through to the loop's exit frame.
     // This must NOT be a global memo of visited positions: re-walking the same
     // position is exactly the exponential behaviour this tool exists to show.
     const emptyBody = canMatchEmpty(body);
@@ -187,18 +240,21 @@ export function compile(ast, flags, groupCount = 0) {
 
     compileNode(body);
 
-    let progressIndex = -1;
-    if (emptyBody) progressIndex = emit({ op: 'progress', slot, exit: 0, raw: '' });
+    if (emptyBody) emit({ op: 'progress', slot, raw: '' });
     emit({ op: 'jmp', target: splitIndex, raw: '' });
 
     const end = prog.length;
     prog[splitIndex].body = bodyStart;
     prog[splitIndex].exit = end;
-    if (emptyBody) prog[progressIndex].exit = end;
   }
 
   function compileRepeat(node) {
-    for (let k = 0; k < node.min; k++) compileNode(node.node);
+    // Mandatory copies must succeed; the empty-iteration rule only kicks in once
+    // the minimum has been satisfied, so these are left unguarded.
+    for (let k = 0; k < node.min; k++) {
+      emitIterationStart(node.node);
+      compileNode(node.node);
+    }
 
     if (node.max === Infinity) {
       compileStar(node.node, node.greedy);
@@ -206,20 +262,33 @@ export function compile(ast, flags, groupCount = 0) {
     }
 
     // a{2,4} -> aa(a(a)?)? — a flat chain of optionals, all exits to the end.
-    const splits = [];
+    // Each optional copy is guarded: a body that matches the empty string is an
+    // invalid iteration (ECMA-262 RepeatMatcher), so its captures are rolled
+    // back and the chain exits. Without this, /(a?){0,2}/ on "a" reports ""
+    // instead of "a", and /(a?)?/ reports "" instead of an unmatched group.
+    const copies = [];
+    const emptyBody = canMatchEmpty(node.node);
+
     for (let k = node.min; k < node.max; k++) {
       const splitIndex = emit({ op: 'split', body: 0, exit: 0, greedy: node.greedy, raw: '?' });
-      splits.push(splitIndex);
-      prog[splitIndex].body = prog.length;
+      const bodyStart = prog.length;
+      emitIterationStart(node.node);
+      const slot = emptyBody ? baseSlot + extraSlots++ : -1;
+      if (emptyBody) emit({ op: 'mark', slot, raw: '' });
       compileNode(node.node);
+      if (emptyBody) emit({ op: 'progress', slot, raw: '' });
+      prog[splitIndex].body = bodyStart;
+      copies.push(splitIndex);
     }
+
     const end = prog.length;
-    for (const splitIndex of splits) prog[splitIndex].exit = end;
+    for (const splitIndex of copies) prog[splitIndex].exit = end;
   }
 
   compileNode(ast);
   emit({ op: 'match', raw: '' });
   prog.extraSlots = extraSlots;
+  prog.baseSlot = groupSlots;
   return prog;
 }
 
@@ -247,8 +316,12 @@ export function formatInstruction(instr) {
       return `backref group ${instr.index}`;
     case 'mark':
       return `mark   slot ${instr.slot}`;
+    case 'reset': {
+      const groups = [...new Set(instr.slots.map((slot) => slot >>> 1))];
+      return `reset  groups ${groups.join(',')}`;
+    }
     case 'progress':
-      return `progress slot ${instr.slot} else →${instr.exit}`;
+      return `progress slot ${instr.slot} (fail if no movement)`;
     case 'match':
       return 'MATCH';
     default:
