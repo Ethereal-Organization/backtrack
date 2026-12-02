@@ -1,0 +1,44 @@
+{
+  "name": "backtrack-regex",
+  "version": "1.0.0",
+  "description": "See every step your regex takes — a backtracking profiler, ReDoS detector and explainer with zero dependencies.",
+  "type": "module",
+  "bin": {
+    "backtrack": "./cli.js"
+  },
+  "main": "./engine/index.js",
+  "exports": {
+    ".": "./engine/index.js",
+    "./parse": "./engine/parse.js",
+    "./redos": "./engine/redos.js"
+  },
+  "scripts": {
+    "start": "node server.js",
+    "build": "node build.js",
+    "test": "node --test",
+    "verify": "node --test && node build.js"
+  },
+  "keywords": [
+    "regex",
+    "regexp",
+    "redos",
+    "catastrophic-backtracking",
+    "backtracking",
+    "profiler",
+    "debugger",
+    "regex-explainer"
+  ],
+  "license": "MIT",
+  "engines": {
+    "node": ">=18"
+  },
+  "files": [
+    "engine",
+    "cli.js",
+    "app",
+    "index.html",
+    "dist",
+    "README.md",
+    "LICENSE"
+  ]
+}

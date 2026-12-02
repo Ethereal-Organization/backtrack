@@ -1,0 +1,139 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>backtrack — see every step your regex takes</title>
+    <meta
+      name="description"
+      content="A regex backtracking profiler: step through the engine, see which positions it re-visits, and find out whether your pattern can be made to hang."
+    />
+    <link rel="stylesheet" href="app/style.css" />
+  </head>
+  <body>
+    <div class="page">
+      <header class="top">
+        <div class="brand">
+          <span class="brand-mark">backtrack</span><span class="brand-dot">.</span>
+        </div>
+        <p class="tagline">See every step your regex takes.</p>
+        <p class="top-meta">
+          zero dependencies · runs offline · own engine, not the browser's
+        </p>
+      </header>
+
+      <main>
+        <section class="composer" aria-label="Pattern and test string">
+          <label class="pattern-row" for="pattern">
+            <span class="slash">/</span>
+            <input
+              id="pattern"
+              class="pattern-input"
+              spellcheck="false"
+              autocomplete="off"
+              autocapitalize="off"
+              value="(a+)+$"
+              aria-label="Regular expression"
+            />
+            <span class="slash">/</span>
+            <input
+              id="flags"
+              class="flags-input"
+              spellcheck="false"
+              autocomplete="off"
+              value=""
+              maxlength="5"
+              aria-label="Flags"
+            />
+          </label>
+
+          <label class="text-row" for="input">
+            <span class="text-label">TEST STRING</span>
+            <textarea id="input" rows="3" spellcheck="false" aria-label="Test string">aaaaaaaaaaaaaaaaaaaaaaaaaa!</textarea>
+          </label>
+
+          <div class="presets" id="presets" aria-label="Examples"></div>
+        </section>
+
+        <section class="verdict" id="verdict" aria-live="polite"></section>
+
+        <section class="panel">
+          <div class="panel-head">
+            <h2>Backtracking heat map</h2>
+            <span class="hint">how many times each position was visited</span>
+          </div>
+          <div class="heat" id="heat"></div>
+          <div class="legend">
+            <span class="legend-label">cold</span>
+            <span class="legend-swatch" style="--h: 200; --s: 8%; --l: 14%"></span>
+            <span class="legend-swatch" style="--h: 150; --s: 30%; --l: 24%"></span>
+            <span class="legend-swatch" style="--h: 80; --s: 55%; --l: 32%"></span>
+            <span class="legend-swatch" style="--h: 40; --s: 75%; --l: 44%"></span>
+            <span class="legend-swatch" style="--h: 8; --s: 86%; --l: 54%"></span>
+            <span class="legend-label">hot — the engine keeps coming back here</span>
+          </div>
+        </section>
+
+        <section class="panel">
+          <div class="panel-head">
+            <h2>Step debugger</h2>
+            <span class="hint">every instruction, every position</span>
+          </div>
+
+          <div class="controls">
+            <button id="reset" class="ctl" title="Reset to step 1">⏮</button>
+            <button id="prev" class="ctl" title="Previous step">◀</button>
+            <button id="play" class="ctl ctl-play" title="Play / pause">▶ play</button>
+            <button id="next" class="ctl" title="Next step">▶</button>
+            <input id="scrub" class="scrub" type="range" min="0" max="0" value="0" aria-label="Step" />
+            <span id="stepCount" class="step-count">0 / 0</span>
+          </div>
+
+          <div class="step-readout" id="stepReadout"></div>
+
+          <div class="stepper-grid">
+            <div class="program-wrap">
+              <h3>Compiled program</h3>
+              <ol id="program" class="program"></ol>
+            </div>
+            <div class="state-wrap">
+              <h3>State</h3>
+              <div id="state" class="state"></div>
+            </div>
+          </div>
+        </section>
+
+        <section class="panel">
+          <div class="panel-head">
+            <h2>Captures</h2>
+            <span class="hint">what each group ended up holding</span>
+          </div>
+          <div id="captures" class="captures"></div>
+        </section>
+
+        <section class="panel">
+          <div class="panel-head">
+            <h2>What it's doing</h2>
+            <span class="hint">a reading of the pattern, in order</span>
+          </div>
+          <div id="explain" class="explain"></div>
+        </section>
+
+        <section class="panel">
+          <div class="panel-head">
+            <h2>Complexity</h2>
+            <span class="hint">does this pattern survive a longer input?</span>
+          </div>
+          <div id="complexity" class="complexity"></div>
+        </section>
+      </main>
+
+      <footer class="foot">
+        <span>backtrack · MIT</span>
+        <span class="foot-meta">leftmost-first backtracking VM, instrumented · lookaround not supported yet</span>
+      </footer>
+    </div>
+
+    <script type="module" src="app/main.js"></script>
+  </body>
+</html>
