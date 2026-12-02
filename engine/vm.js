@@ -31,7 +31,10 @@ export function run(prog, input, options = {}) {
   const visits = options.visits ?? null;
 
   const n = input.length;
-  const slotCount = 2 * (groupCount + 1) + (prog.extraSlots ?? 0);
+  // Tracker slots live above the capture slots. `baseSlot` comes from compile(),
+  // so a caller that compiles without a group count cannot make them overlap.
+  const groupSlots = 2 * (groupCount + 1);
+  const slotCount = Math.max(groupSlots, prog.baseSlot ?? 0) + (prog.extraSlots ?? 0);
   const saves = new Int32Array(slotCount).fill(-1);
   saves[0] = start;
 
@@ -41,9 +44,6 @@ export function run(prog, input, options = {}) {
   let capped = false;
   let depth = 0;
   const stack = [];
-  // Empty-capable loop bodies: snapshot of the capture slots at iteration start,
-  // so a stalled iteration can be discarded the way real engines do.
-  const marks = new Array(slotCount).fill(null);
 
   function record(kind, extra) {
     if (!traceSink || traceSink.length >= traceLimit) return;
@@ -159,15 +159,10 @@ export function run(prog, input, options = {}) {
       }
 
       case 'save': {
-        const previous = saves[instr.slot];
+        // Undo on backtracking comes from the frame's snapshot, so no bookkeeping here.
         saves[instr.slot] = sp;
         record('save', { slot: instr.slot, pos: sp });
-        // A snapshot is only needed when backtracking past this point can undo it.
-        if (stack.length) {
-          // nothing to do: each frame keeps its own copy
-        }
         ip++;
-        void previous;
         break;
       }
 
@@ -188,21 +183,28 @@ export function run(prog, input, options = {}) {
 
       case 'mark': {
         saves[instr.slot] = sp;
-        marks[instr.slot] = Array.from(saves);
         record('mark', { slot: instr.slot });
+        ip++;
+        break;
+      }
+
+      case 'reset': {
+        // New repetition iteration: its groups start out unmatched.
+        for (const slot of instr.slots) saves[slot] = -1;
+        record('reset', { slots: instr.slots });
         ip++;
         break;
       }
 
       case 'progress': {
         if (sp === saves[instr.slot]) {
-          // The body matched the empty string: undo its captures and leave the loop.
-          const snapshot = marks[instr.slot];
-          if (snapshot) {
-            for (let k = 0; k < slotCount; k++) saves[k] = snapshot[k];
-          }
+          // A zero-width iteration is a *failed branch* once the minimum is met
+          // (ECMA-262 RepeatMatcher), not an exit: failing here lets backtracking
+          // try the body's other alternatives before it reaches the loop's own
+          // exit frame, whose capture snapshot predates the iteration. That is
+          // what makes /(a??)*(b?)/ match "a" instead of "".
           record('progress', { stalled: true });
-          ip = instr.exit;
+          if (!backtrack()) return finish(false);
         } else {
           record('progress', { stalled: false });
           ip++;

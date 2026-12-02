@@ -27,7 +27,7 @@ jobs:
       - name: The CI gate actually gates
         run: |
           set +e
-          node cli.js '(a+)+$' "$(printf 'a%.0s' $(seq 1 34))!" --ci --no-analysis > /dev/null
+          node cli.js '(a+)+$' "$(printf 'a%.0s' $(seq 1 34))!" --ci > /dev/null
           code=$?
           echo "exit code: $code"
           test "$code" -eq 2

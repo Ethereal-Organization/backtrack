@@ -119,6 +119,10 @@ body {
   padding: 8px 0;
 }
 
+.flags-input::placeholder {
+  color: #4b5662;
+}
+
 .flags-input {
   width: 62px;
   border: 0;

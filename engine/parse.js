@@ -316,6 +316,11 @@ export function parse(source, flags = '') {
         return { type: 'char', ch: String.fromCharCode(parseInt(hex, 16)), raw: raw + hex };
       }
       case 'u': {
+        if (peek() === '{' && !flagSet.unicode) {
+          // Without /u, `\u{2}` is the identity escape `u` followed by a
+          // quantifier, not a code point escape. Match native behaviour.
+          return { type: 'char', ch: 'u', raw };
+        }
         if (peek() === '{') {
           const close = source.indexOf('}', pos);
           if (close < 0) fail('invalid \\u escape', start);
@@ -349,6 +354,9 @@ export function parse(source, flags = '') {
         return { type: 'backref', index, name, raw: `\\k<${name}>` };
       }
       default: {
+        if ((ch === 'p' || ch === 'P') && flagSet.unicode) {
+          fail('\\p{...} property escapes are not supported yet', start);
+        }
         if (/[1-9]/.test(ch)) {
           let digits = ch;
           while (/[0-9]/.test(peek() ?? '')) digits += eat();
