@@ -1,0 +1,52 @@
+name: release
+
+# Release assets land on the Releases page two ways:
+#   - push a tag like v1.0.0: the release is created and the assets attached
+#   - publish a release in the GitHub UI: the assets are attached to it
+on:
+  push:
+    tags: ["v*"]
+  release:
+    types: [published]
+
+permissions:
+  contents: write
+
+env:
+  TAG: ${{ github.event.release.tag_name || github.ref_name }}
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.release.tag_name || github.ref_name }}
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Test
+        run: npm test
+
+      - name: Build the single-file app
+        run: npm run build
+
+      - name: Package
+        run: |
+          set -euo pipefail
+          mkdir -p out
+          npm pack --pack-destination out
+          cp dist/backtrack.html "out/backtrack-${TAG}.html"
+          git archive --format=zip --prefix="backtrack-${TAG}/" -o "out/backtrack-${TAG}-source.zip" HEAD
+          (cd out && sha256sum * > checksums.txt)
+          ls -l out
+
+      - name: Publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release view "$TAG" >/dev/null 2>&1 || \
+            gh release create "$TAG" --title "$TAG" --generate-notes
+          gh release upload "$TAG" out/* --clobber
