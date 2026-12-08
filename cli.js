@@ -25,9 +25,12 @@ const yellow = paint('33');
 const cyan = paint('36');
 const magenta = paint('35');
 
+class UsageError extends Error {}
+
 function usage(message) {
-  if (message) console.error(`${red('error')} ${message}\n`);
-  console.error(`usage: backtrack <pattern> [text] [options]
+  if (message) {
+    console.error(`${red('error')} ${message}\n`);
+    console.error(`usage: backtrack <pattern> [text] [options]
 
   -t, --text <string>     text to test (otherwise the 2nd positional argument)
   -f, --flags <flags>     regex flags, e.g. "im"
@@ -36,17 +39,40 @@ function usage(message) {
       --json              machine-readable report
       --no-analysis       skip the complexity analysis
       --ci                exit 2 when the pattern is catastrophic
+      --                  end of options (for patterns that start with "-")
   -h, --help`);
-  process.exit(1);
+    process.exitCode = 1;
+  } else {
+    console.log(`usage: backtrack <pattern> [text] [options]
+
+  -t, --text <string>     text to test (otherwise the 2nd positional argument)
+  -f, --flags <flags>     regex flags, e.g. "im"
+      --file <path>       read the text from a file
+      --limit <n>         max engine steps (default 250000)
+      --json              machine-readable report
+      --no-analysis       skip the complexity analysis
+      --ci                exit 2 when the pattern is catastrophic
+      --                  end of options (for patterns that start with "-")
+  -h, --help`);
+    process.exitCode = 0;
+  }
+  throw new UsageError();
 }
 
 function parseArgs(argv) {
   const options = { flags: '', text: null, file: null, limit: 250000, json: false, analysis: true, ci: false };
   const positional = [];
+  let endOfOptions = false;
 
   for (let i = 0; i < argv.length; i++) {
     const arg = argv[i];
-    if (arg === '-h' || arg === '--help') usage();
+    if (endOfOptions) {
+      positional.push(arg);
+      continue;
+    }
+    if (arg === '--') {
+      endOfOptions = true;
+    } else if (arg === '-h' || arg === '--help') usage();
     else if (arg === '-f' || arg === '--flags') options.flags = argv[++i] ?? '';
     else if (arg === '-t' || arg === '--text') options.text = argv[++i] ?? '';
     else if (arg === '--file') options.file = argv[++i] ?? '';
@@ -94,7 +120,12 @@ function renderHeat(text, visits, width) {
     .map((_, index) => {
       const value = local[index] ?? 0;
       if (!value) return ' ';
-      const level = Math.max(1, Math.round((Math.log1p(value) / Math.log1p(max)) * 8));
+      // A position visited once is the *coldest* thing the engine can do, so a
+      // pattern with no backtracking at all must render as low ticks, not a
+      // wall of full blocks.
+      if (max <= 1) return BARS[1];
+      const ratio = Math.log(value) / Math.log(max);
+      const level = Math.min(8, Math.max(1, 1 + Math.round(ratio * 7)));
       return BARS[level];
     })
     .join('');
@@ -113,7 +144,14 @@ function renderHeat(text, visits, width) {
 }
 
 function main() {
-  const { pattern, options } = parseArgs(process.argv.slice(2));
+  let pattern;
+  let options;
+  try {
+    ({ pattern, options } = parseArgs(process.argv.slice(2)));
+  } catch (error) {
+    if (error instanceof UsageError) return;
+    throw error;
+  }
   const text = options.text;
 
   let result;
@@ -130,7 +168,8 @@ function main() {
       console.error(`${red('regex error')} ${error.message}`);
       console.error(dim(`  ${pattern}`));
       if (typeof error.index === 'number') console.error(dim(`  ${' '.repeat(error.index)}^`));
-      process.exit(1);
+      process.exitCode = 1;
+      return;
     }
     throw error;
   }
@@ -165,7 +204,10 @@ function main() {
         2,
       ),
     );
-    process.exit(options.ci && report && report.verdict === 'catastrophic' ? 2 : 0);
+    // Set the code instead of exiting: process.exit() can truncate a piped
+    // stdout before it has been flushed, which would corrupt --json output.
+    process.exitCode = options.ci && report && report.verdict === 'catastrophic' ? 2 : 0;
+    return;
   }
 
   const rule = '─'.repeat(Math.max(52, Math.min(78, pattern.length + 24)));
@@ -253,7 +295,7 @@ function main() {
   }
 
   console.log('');
-  process.exit(options.ci && report && report.verdict === 'catastrophic' ? 2 : 0);
+  process.exitCode = options.ci && report && report.verdict === 'catastrophic' ? 2 : 0;
 }
 
 main();

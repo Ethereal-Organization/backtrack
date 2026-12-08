@@ -7,7 +7,7 @@
 
 import { createServer } from 'node:http';
 import { readFile } from 'node:fs/promises';
-import { extname, join, normalize, resolve } from 'node:path';
+import { extname, join, normalize, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { dirname } from 'node:path';
 
@@ -34,7 +34,9 @@ const server = createServer(async (request, response) => {
     if (pathname.endsWith('/')) pathname += 'index.html';
 
     const filePath = normalize(join(ROOT, pathname));
-    if (!filePath.startsWith(ROOT)) {
+    // Compare against "root + separator" so a sibling directory whose name
+    // merely starts with the root's name cannot be served.
+    if (filePath !== ROOT && !filePath.startsWith(ROOT + sep)) {
       response.writeHead(403).end('forbidden');
       return;
     }
